@@ -115,7 +115,7 @@ export function CopyField({ label, value }) {
 
 // Unified class access panel (synced with Main Admin Panel):
 // 2 clean modes — Members Only vs Guest Open (+ optional mandatory guest phone + guest self-rename toggle) + Class Link.
-export function AccessPanel({ channel, showViewerCount, viewerCount, onViewerCount, flash }) {
+export function AccessPanel({ channel, showViewerCount, viewerCount, onViewerCount, roomLocked = false, onRoomLocked, flash }) {
   const [state, setState] = useState({ guestAccess: false, requireGuestPhone: false, allowGuestRename: true, showViewerCount: Boolean(showViewerCount), classUrl: "" });
   const [studentLink, setStudentLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -159,6 +159,13 @@ export function AccessPanel({ channel, showViewerCount, viewerCount, onViewerCou
 
       {!state.guestAccess && <CopyField label="لینک کلاس (کاربران عضو)" value={classUrl} />}
 
+      {onRoomLocked && (
+        <Toggle
+          checked={Boolean(roomLocked)}
+          onChange={(v) => { onRoomLocked(v); flash?.(v ? "کلاس قفل شد (ورود جدید بسته است)." : "قفل کلاس باز شد."); }}
+          label="قفل کردن کلاس (بستن ورود جدید)"
+        />
+      )}
       <Toggle checked={state.showViewerCount} onChange={(v) => update({ showViewerCount: v })} label="نمایش تعداد حاضرین" />
       <p className="flex items-center justify-between px-2 pb-1 text-[11px] text-[var(--ink-3)]">
         <span className="flex items-center gap-1.5"><Users className="size-3.5" />حاضرین فعلی: {viewerCount || 0}</span>
@@ -187,7 +194,7 @@ function Tool({ icon: Icon, label, active, onClick, danger }) {
  * Side rail = content controls ONLY. What it shows follows what is on stage:
  * always: whiteboard / document / poll. While a PDF or whiteboard is open: the annotation toolkit.
  */
-export function ContentRail({ channel, access, flash, stage, files, onStage, onFilesChanged, drawable, ink, onInk, onInkAction, pollOpen, onPoll }) {
+export function ContentRail({ channel, access, roomLocked = false, onRoomLocked, flash, stage, files, onStage, onFilesChanged, drawable, ink, onInk, onInkAction, pollOpen, onPoll }) {
   const [open, toggle, close] = usePop();
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const docFileInput = useRef(null);
@@ -248,7 +255,7 @@ export function ContentRail({ channel, access, flash, stage, files, onStage, onF
 
       {access && open?.id === "access" && (
         <Pop anchor={open.rect} wide title="دسترسی و نمایش" onClose={close}>
-          <AccessPanel channel={channel} showViewerCount={access.showViewerCount} viewerCount={access.viewerCount} flash={flash} />
+          <AccessPanel channel={channel} showViewerCount={access.showViewerCount} viewerCount={access.viewerCount} roomLocked={roomLocked} onRoomLocked={onRoomLocked} flash={flash} />
         </Pop>
       )}
 
@@ -344,7 +351,6 @@ export function ClassSettingsButton({ channel, settings, mode, studioAllowed = t
           {studioAllowed && <div className="pb-2.5"><ModeSwitch className="flex w-full" channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onMode} /></div>}
           <Toggle checked={settings.showParticipantsToStudents} onChange={(v) => onSettings({ showParticipantsToStudents: v })} label="نمایش فهرست افراد به دانش‌آموز" />
           <Toggle checked={settings.studentsMayRaiseHand} onChange={(v) => onSettings({ studentsMayRaiseHand: v })} label="اجازهٔ بالا بردن دست" />
-          <Toggle checked={Boolean(settings.roomLocked)} onChange={(v) => onSettings({ roomLocked: v })} label="قفل کردن کلاس (بستن ورود جدید)" />
           {includeEndSession && (
             <div className="mt-3 px-0.5">
               <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>

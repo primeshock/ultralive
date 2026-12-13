@@ -482,11 +482,33 @@ router.post('/:channel/mute-all', loadTarget, requireStaff, async (req, res) => 
   const room = roomName(req.channel);
   const svc = roomService();
   const list = await svc.listParticipants(room).catch(() => []);
+  const presenters = new Set(Array.isArray(req.target.settings?.presenters) ? req.target.settings.presenters : []);
+  const mutedIdentities = [];
   for (const p of list) {
-    if (p.identity.startsWith('staff:') || p.identity.startsWith('ingress:')) continue;
-    for (const track of p.tracks || []) if (!track.muted && track.source !== TrackSource.SCREEN_SHARE) await svc.mutePublishedTrack(room, p.identity, track.sid, true).catch(() => {});
+    if (p.identity.startsWith('staff:') || p.identity.startsWith('ingress:') || p.identity.startsWith('monitor:')) continue;
+    mutedIdentities.push(p.identity);
+    for (const track of p.tracks || []) {
+      if (!track.muted && track.source !== TrackSource.SCREEN_SHARE) {
+        await svc.mutePublishedTrack(room, p.identity, track.sid, true).catch(() => {});
+      }
+    }
+    if (!presenters.has(p.identity)) {
+      const names = await currentSources(room, p.identity);
+      if (names.delete('microphone')) {
+        await setSources(room, p.identity, names).catch(() => {});
+      }
+    }
   }
-  res.json({ ok: true });
+  if (mutedIdentities.length) {
+    await broadcast(req.channel, { type: 'force-mute' }, mutedIdentities);
+  }
+  if (req.target.settings?.allowAllMicrophones) {
+    req.target.settings = { ...(req.target.settings || {}), allowAllMicrophones: false };
+    req.target.markModified('settings');
+    await req.target.save();
+    await broadcast(req.channel, { type: 'settings', settings: meetingSettings(req.target) });
+  }
+  res.json({ ok: true, count: mutedIdentities.length });
 });
 
 router.post('/:channel/lower-all-hands', loadTarget, requireStaff, async (req, res) => {

@@ -267,6 +267,7 @@ export const api = {
     if (!res.ok) throw new Error(data.error || "آپلود فایل انجام نشد.");
     return data;
   },
+  meetingUploadFile: (channel, file) => api.meetingUpload(channel, file),
   livekitStatus: () => apiFetch("/api/livekit/status"),
   livekitToken: (channel) => apiFetch(`/api/livekit/token?channel=${encodeURIComponent(channel)}`),
   livekitMonitorToken: (token) => apiFetch(`/api/livekit/monitor-token/${encodeURIComponent(token)}`),

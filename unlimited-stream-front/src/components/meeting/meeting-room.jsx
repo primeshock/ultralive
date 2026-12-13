@@ -214,6 +214,11 @@ function MeetingView({ channel, guest, access, title, organization, organization
     else if (message.type === "mode") onModeChange?.(message.mode);
     else if (message.type === "request") setRequest(message.kind);
     else if (message.type === "lower-hand") localRef.current?.setAttributes({ hand: "0" }).catch(() => {});
+    else if (message.type === "force-mute" && !isStaff) {
+      const pub = localRef.current?.getTrackPublication("microphone");
+      if (pub?.track) localRef.current.unpublishTrack(pub.track, true).catch(() => {});
+      else localRef.current?.setMicrophoneEnabled(false).catch(() => {});
+    }
     else if (message.type === "presenters") setPresenters(message.list || []);
     else if (message.type === "board-writers") setBoardWriters(message.list || []);
     else if (message.type === "reaction" && message.emoji) {
@@ -569,7 +574,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
 
         {canControl && (
           <div className="order-first shrink-0 md:order-last max-md:overflow-x-auto">
-            <ContentRail channel={channel} access={isStaff ? access : null} flash={flash} stage={stage} files={files} onStage={updateStage} onFilesChanged={refresh} drawable={drawable} ink={ink} onInk={(patch) => setInk((cur) => ({ ...cur, ...patch }))} onInkAction={runInk} pollOpen={pollOpen} onPoll={(e) => { setPollPos(pollAnchor(e)); setPollOpen((o) => !o); setSide((cur) => (cur === "hidden" ? "auto" : cur)); setTab("chat"); }} />
+            <ContentRail channel={channel} access={isStaff ? access : null} roomLocked={Boolean(settings.roomLocked)} onRoomLocked={(v) => updateSettings({ roomLocked: v })} flash={flash} stage={stage} files={files} onStage={updateStage} onFilesChanged={refresh} drawable={drawable} ink={ink} onInk={(patch) => setInk((cur) => ({ ...cur, ...patch }))} onInkAction={runInk} pollOpen={pollOpen} onPoll={(e) => { setPollPos(pollAnchor(e)); setPollOpen((o) => !o); setSide((cur) => (cur === "hidden" ? "auto" : cur)); setTab("chat"); }} />
           </div>
         )}
       </div>
