@@ -194,7 +194,7 @@ function Tool({ icon: Icon, label, active, onClick, danger }) {
  * Side rail = content controls ONLY. What it shows follows what is on stage:
  * always: whiteboard / document / poll. While a PDF or whiteboard is open: the annotation toolkit.
  */
-export function ContentRail({ channel, access, roomLocked = false, onRoomLocked, flash, stage, files, onStage, onFilesChanged, drawable, ink, onInk, onInkAction, pollOpen, onPoll }) {
+export function ContentRail({ channel, access, roomLocked = false, onRoomLocked, canManageStage = true, flash, stage, files, onStage, onFilesChanged, drawable, ink, onInk, onInkAction, pollOpen, onPoll }) {
   const [open, toggle, close] = usePop();
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const docFileInput = useRef(null);
@@ -222,14 +222,14 @@ export function ContentRail({ channel, access, roomLocked = false, onRoomLocked,
   }
   return (
     <nav ref={dock} aria-label="کنترل محتوا" className="flex flex-row flex-wrap items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--s1)] p-0.5 md:max-h-full md:gap-1 md:py-3 md:w-[52px] md:flex-col md:flex-nowrap md:overflow-y-auto md:overflow-x-hidden">
-      <RailButton icon={PenTool} label="تخته" active={stage.boardOpen} onClick={() => onStage({ boardOpen: !stage.boardOpen })} />
-      <RailButton icon={FileText} label="سند" active={hasDoc || open?.id === "doc"} onClick={(e) => toggle("doc", e)} />
-      <RailButton icon={BarChart3} label="نظرسنجی" active={pollOpen} onClick={onPoll} />
-      {access && <RailButton icon={Link2} label="دسترسی" active={open?.id === "access"} onClick={(e) => toggle("access", e)} />}
+      {canManageStage && <RailButton icon={PenTool} label="تخته" active={stage.boardOpen} onClick={() => onStage({ boardOpen: !stage.boardOpen })} />}
+      {canManageStage && <RailButton icon={FileText} label="سند" active={hasDoc || open?.id === "doc"} onClick={(e) => toggle("doc", e)} />}
+      {canManageStage && <RailButton icon={BarChart3} label="نظرسنجی" active={pollOpen} onClick={onPoll} />}
+      {canManageStage && access && <RailButton icon={Link2} label="دسترسی" active={open?.id === "access"} onClick={(e) => toggle("access", e)} />}
 
       {drawable && (
         <>
-          <span className="my-1 h-px w-8 shrink-0 bg-[var(--s2)] max-md:hidden" />
+          {canManageStage && <span className="my-1 h-px w-8 shrink-0 bg-[var(--s2)] max-md:hidden" />}
           <div className="flex flex-wrap gap-1 md:flex-col md:flex-nowrap">
             {PRIMARY.map((id) => { const [, Icon, label] = INK_TOOLS.find((t) => t[0] === id); return <Tool key={id} icon={Icon} label={label} active={ink.tool === id} onClick={() => onInk({ tool: id })} />; })}
             <Tip label="شکل‌ها" side="right"><button data-dock onClick={(e) => toggle("shapes", e)} data-active={SHAPES.includes(ink.tool)} aria-label="شکل‌ها" className="glass-btn grid size-8 place-items-center rounded-lg text-[var(--ink)] transition data-[active=true]:text-white"><Shapes className="size-4" /></button></Tip>

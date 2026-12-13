@@ -561,9 +561,9 @@ function MeetingView({ channel, guest, access, title, organization, organization
           </div>
         </main>
 
-        {canControl && (
+        {(canControl || drawable) && (
           <div className="order-first shrink-0 md:order-last max-md:overflow-x-auto">
-            <ContentRail channel={channel} access={isStaff ? access : null} roomLocked={Boolean(settings.roomLocked)} onRoomLocked={(v) => updateSettings({ roomLocked: v })} flash={flash} stage={stage} files={files} onStage={updateStage} onFilesChanged={refresh} drawable={drawable} ink={ink} onInk={(patch) => setInk((cur) => ({ ...cur, ...patch }))} onInkAction={runInk} pollOpen={pollOpen} onPoll={(e) => { setPollPos(pollAnchor(e)); setPollOpen((o) => !o); setSide((cur) => (cur === "hidden" ? "auto" : cur)); setTab("chat"); }} />
+            <ContentRail channel={channel} canManageStage={canControl} access={isStaff ? access : null} roomLocked={Boolean(settings.roomLocked)} onRoomLocked={(v) => updateSettings({ roomLocked: v })} flash={flash} stage={stage} files={files} onStage={updateStage} onFilesChanged={refresh} drawable={drawable} ink={ink} onInk={(patch) => setInk((cur) => ({ ...cur, ...patch }))} onInkAction={runInk} pollOpen={pollOpen} onPoll={(e) => { setPollPos(pollAnchor(e)); setPollOpen((o) => !o); setSide((cur) => (cur === "hidden" ? "auto" : cur)); setTab("chat"); }} />
           </div>
         )}
       </div>

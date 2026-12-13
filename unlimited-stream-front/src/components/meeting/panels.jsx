@@ -167,27 +167,16 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
             )}
           </div>
           {!data.isStaff && (
-            <div className="space-y-1 border-t border-[var(--line)] pt-1.5">
+            <div className="border-t border-[var(--line)] pt-1.5">
               {renaming ? (
                 <form onSubmit={saveRename} className="flex gap-1">
                   <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} maxLength={40} placeholder="نام جدید" className="h-7 min-w-0 flex-1 rounded-lg bg-[var(--s2)] px-2 text-xs text-white outline-none" />
                   <button disabled={busy || nameDraft.trim().length < 2} className="rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-white">ذخیره</button>
                 </form>
               ) : (
-                <div className="grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => act({ action: "presenter", value: !data.presenter })}
-                    className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${data.presenter ? "bg-amber-400 text-slate-950 hover:bg-amber-300" : "bg-amber-400/15 text-amber-200 hover:bg-amber-400/25"}`}
-                  >
-                    <Crown className="size-3" />
-                    {data.presenter ? "لغو ارائه‌دهنده" : "ارائه‌دهنده"}
-                  </button>
-                  <button type="button" onClick={() => { setNameDraft(data.name || ""); setRenaming(true); }} className="flex items-center justify-center gap-1 rounded-lg bg-[var(--s2)] py-1.5 text-[11px] text-white transition hover:bg-[var(--s3)]">
-                    <Pencil className="size-3" />تغییر نام
-                  </button>
-                </div>
+                <button type="button" onClick={() => { setNameDraft(data.name || ""); setRenaming(true); }} className="flex w-full items-center justify-center gap-1 rounded-lg bg-[var(--s2)] py-1.5 text-[11px] text-white transition hover:bg-[var(--s3)]">
+                  <Pencil className="size-3" />تغییر نام نمایشی
+                </button>
               )}
             </div>
           )}
@@ -196,12 +185,26 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
 
       {controls && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
-          {[["microphone", Mic, "میکروفون"], ["camera", Video, "دوربین"], ["screen", MonitorUp, "اشتراک صفحه"]].map(([src, Icon, label]) => {
+          {[["microphone", Mic, "میکروفون"], ["camera", Video, "دوربین"]].map(([src, Icon, label]) => {
             const on = (data.sources || []).includes(src);
-            return <button key={src} disabled={busy} title={on ? `لغو دسترسی ${label}` : `درخواست ${label}`} aria-label={label} onClick={() => act({ action: on ? "revoke-source" : "grant", source: src })} className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${on ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}><Icon className="size-3.5" /></button>;
+            return <button key={src} disabled={busy} title={on ? `لغو دسترسی ${label}` : `اجازهٔ ${label}`} aria-label={label} onClick={() => act({ action: on ? "revoke-source" : "grant", source: src })} className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${on ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}><Icon className="size-3.5" /></button>;
           })}
-          <button disabled={busy} title={data.boardWriter ? "لغو اجازهٔ نوشتن روی تخته" : "اجازهٔ نوشتن روی تخته"} aria-label="نوشتن روی تخته" onClick={() => act({ action: "board-writer", value: !data.boardWriter })} className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${data.boardWriter ? "bg-sky-500 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}><PenTool className="size-3.5" /></button>
-          <button disabled={busy} title="حذف از کلاس" onClick={() => act({ action: "kick" })} className="grid size-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 disabled:opacity-40"><UserX className="size-3.5" /></button>
+          <button
+            type="button"
+            disabled={busy}
+            title={data.presenter ? "لغو نقش ارائه‌دهنده" : "ارتقا به ارائه‌دهنده (دسترسی کامل تخته، فایل و اشتراک صفحه)"}
+            aria-label="ارائه‌دهنده"
+            onClick={() => act({ action: "presenter", value: !data.presenter })}
+            className={`flex h-6 items-center gap-1 rounded-md px-2 text-[10px] font-medium transition disabled:opacity-40 ${
+              data.presenter
+                ? "bg-amber-400 text-slate-950 shadow-sm shadow-amber-400/25 ring-1 ring-amber-300"
+                : "bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-400/25"
+            }`}
+          >
+            <Crown className="size-3" />
+            <span>ارائه‌دهنده</span>
+          </button>
+          <button disabled={busy} title="حذف از کلاس" onClick={() => act({ action: "kick" })} className="ms-auto grid size-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 disabled:opacity-40"><UserX className="size-3.5" /></button>
         </div>
       )}
     </div>
