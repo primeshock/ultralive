@@ -165,6 +165,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [endsAt, setEndsAt] = useState(null);
   const [ended, setEnded] = useState(false);
   const [pdfDoc, setPdfDoc] = useState(null);
+  const [pdfProgress, setPdfProgress] = useState(0);
   const [boardMax, setBoardMax] = useState(1);
   const [rec, setRec] = useState({ state: "idle", acc: 0, since: 0 }); // idle | recording | paused
   const [recordings, setRecordings] = useState([]);
@@ -206,7 +207,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const refresh = useCallback(() => api.meetingState(channel).then(applyState).catch(() => {}), [channel, applyState]);
 
   const onData = useCallback((message) => {
-    if (message.type === "wb-view") setRemoteViews((cur) => ({ ...cur, [message.key]: { key: message.key, z: message.z, cx: message.cx, cy: message.cy } }));
+    if (message.type === "wb-view") setRemoteViews((cur) => ({ ...cur, [message.key]: { key: message.key, z: message.z, cx: message.cx, cy: message.cy, receivedAt: Date.now() } }));
     else if (message.type === "wb-pointer") setRemotePointer(message.active ? { key: message.key, x: message.x, y: message.y, active: true } : null);
     else if (message.type?.startsWith("wb-")) store.apply(message);
     else if (message.type === "stage") { setStage({ ...EMPTY_STAGE, ...message.stage }); setBoardMax((m) => Math.max(m, message.stage?.boardPage || 1)); }
@@ -258,16 +259,19 @@ function MeetingView({ channel, guest, access, title, organization, organization
     (map[last] || Object.values(map)[0])?.[name]?.();
   }, []);
 
-  const publish = useCallback((message) => {
-    roomRef.current?.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify(message)), { reliable: true, topic: "class" }).catch(() => {});
+  const publish = useCallback((message, opts) => {
+    const reliable = opts?.reliable !== false;
+    roomRef.current?.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify(message)), { reliable, topic: "class" }).catch(() => {});
   }, []);
 
   // PDF document for the presented file
   const pdfUrl = stage.content?.mime === "application/pdf" ? stage.content.url : null;
   useEffect(() => {
     let alive = true;
-    if (!pdfUrl) { Promise.resolve().then(() => alive && setPdfDoc(null)); return () => { alive = false; }; }
-    loadPdf(pdfUrl).then((doc) => alive && setPdfDoc(doc)).catch(() => alive && flash("باز کردن PDF انجام نشد."));
+    if (!pdfUrl) { Promise.resolve().then(() => { if (alive) { setPdfDoc(null); setPdfProgress(0); } }); return () => { alive = false; }; }
+    loadPdf(pdfUrl, (pct) => { if (alive) setPdfProgress(pct); })
+      .then((doc) => { if (alive) { setPdfDoc(doc); setPdfProgress(100); } })
+      .catch(() => { if (alive) { setPdfProgress(0); flash("باز کردن PDF انجام نشد."); } });
     return () => { alive = false; };
   }, [pdfUrl, flash]);
 
@@ -294,8 +298,8 @@ function MeetingView({ channel, guest, access, title, organization, organization
     panels.push({
       id: "content", title: stage.content.name, onClose: canControl ? () => updateStage({ fileId: null }) : undefined, closeLabel: "بستن سند",
       node: isPdf ? (
-        <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} canDraw={canDrawBoard} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} remotePointer={remotePointer} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
-          pager={{ page: stage.page, total: pdfDoc?.numPages || stage.page, canChange: canControl, canAdd: false, set: (n) => { const total = pdfDoc?.numPages || n; setStage((s) => ({ ...s, page: Math.min(Math.max(1, n), total) })); api.meetingStage(channel, { page: Math.min(Math.max(1, n), total) }).catch(() => {}); } }} />
+        <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} pdfProgress={pdfProgress} canDraw={canDrawBoard} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} remotePointer={remotePointer} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
+          pager={{ page: stage.page, total: pdfDoc?.numPages || stage.page, canChange: canControl, canAdd: false, set: (n) => { const total = pdfDoc?.numPages || n; const nextPage = Math.min(Math.max(1, n), total); const nextStage = { ...stage, page: nextPage }; setStage(nextStage); publish({ type: "stage", stage: nextStage }); api.meetingStage(channel, { page: nextPage }).catch(() => {}); } }} />
       ) : <ContentViewer content={stage.content} />,
     });
   }
@@ -303,7 +307,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
     panels.push({
       id: "board", title: "تخته", onClose: canControl ? () => updateStage({ boardOpen: false }) : undefined, closeLabel: "بستن تخته", node: (
         <AnnotatedSurface store={store} channel={channel} boardKey={`board:${stage.boardPage}`} pdf={null} canDraw={canDrawBoard} remoteView={remoteViews[`board:${stage.boardPage}`]} remotePointer={remotePointer} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
-          pager={{ page: stage.boardPage, total: boardMax, canChange: canControl, canAdd: true, set: (n) => { const next = Math.max(1, Math.min(n, 200)); setBoardMax((m) => Math.max(m, next)); setStage((s) => ({ ...s, boardPage: next })); api.meetingStage(channel, { boardPage: next }).catch(() => {}); } }} />
+          pager={{ page: stage.boardPage, total: boardMax, canChange: canControl, canAdd: true, set: (n) => { const next = Math.max(1, Math.min(n, 200)); setBoardMax((m) => Math.max(m, next)); const nextStage = { ...stage, boardPage: next }; setStage(nextStage); publish({ type: "stage", stage: nextStage }); api.meetingStage(channel, { boardPage: next }).catch(() => {}); } }} />
       ),
     });
   }

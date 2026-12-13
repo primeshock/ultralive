@@ -15,16 +15,39 @@ const TOOLS = [
   ["line", Minus, "خط"], ["rect", Square, "مستطیل"], ["ellipse", Circle, "بیضی"], ["arrow", MoveUpRight, "فلش"], ["text", Type, "متن"],
 ];
 
-// Fetch PDF with credentials as ArrayBuffer so it works reliably behind any proxy/TLS/HTTP2 setup.
+// Fetch PDF with credentials as Uint8Array + streaming progress so it loads fast and reliably
+// behind any proxy/TLS/HTTP2 setup without stalling on broken range headers.
 const pdfCache = new Map();
-export async function loadPdf(url) {
+export async function loadPdf(url, onProgress) {
   if (!pdfCache.has(url)) {
     const promise = (async () => {
       const pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
       const res = await fetch(`${API_URL}${url}`, { credentials: "include" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = new Uint8Array(await res.arrayBuffer());
+      const total = Number(res.headers.get("content-length") || 0);
+      let data;
+      if (res.body && typeof res.body.getReader === "function" && total > 0) {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.byteLength;
+          onProgress?.(Math.min(99, Math.round((loaded / total) * 100)));
+        }
+        data = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          data.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        data = new Uint8Array(await res.arrayBuffer());
+      }
+      onProgress?.(100);
       return pdfjs.getDocument({ data, isEvalSupported: false }).promise;
     })().catch((err) => {
       pdfCache.delete(url);
@@ -89,24 +112,24 @@ const clampZ = (z) => Math.min(MAX_Z, Math.max(1, z));
  * One drawing surface: blank board or a single PDF page, with live shared annotations,
  * zoom + drag-to-pan (mouse, touch, pinch) for everybody, and an optional "follow presenter" view.
  */
-export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publish, pager, ink, registerActions, onActivate, remoteView, remotePointer }) {
+export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 0, canDraw, publish, pager, ink, registerActions, onActivate, remoteView, remotePointer }) {
   const box = useRef(null), baseRef = useRef(null), inkRef = useRef(null), saveTimer = useRef(null), mine = useRef([]);
-  const pointers = useRef(new Map()), gesture = useRef(null), lastSent = useRef(0), pointerSent = useRef(0);
+  const pointers = useRef(new Map()), gesture = useRef(null), lastSent = useRef(0), pointerSent = useRef(0), liveSent = useRef(0);
   const [vp, setVp] = useState({ w: 0, h: 0 });
   const [pdfRatio, setRatio] = useState(9 / 16);
   const ratio = pdf ? pdfRatio : 9 / 16;
   const [draft, setDraft] = useState(null);
   const [localPointer, setLocalPointer] = useState(null);
-  const [own, setOwn] = useState({ z: 1, cx: 0.5, cy: 0.5 }); // own view: zoom + centre in page coordinates (0..1)
-  const [following, setFollowing] = useState(true);
+  const [own, setOwn] = useState({ z: 1, cx: 0.5, cy: 0.5, ts: 0 }); // own view: zoom + centre + timestamp
   const stagePanel = useContext(StagePanelContext);
   const version = useBoardVersion(store);
   const { tool, color, width } = ink || { tool: "pen", color: "#ef4444", width: WIDTHS[0] };
 
-  // fit-to-box size at zoom 1
+  // Soft-sync zoom/pan: presenter's latest zoom automatically applies, while each viewer can still
+  // freely zoom/pan afterwards on their own device (until the presenter changes zoom again).
   const fit = vp.w ? (() => { const w = Math.min(vp.w, vp.h / ratio); return { w: Math.floor(w), h: Math.floor(w * ratio) }; })() : { w: 0, h: 0 };
-  const following_ = !canDraw && following && remoteView && remoteView.key === boardKey;
-  const view = following_ ? { z: remoteView.z, cx: remoteView.cx, cy: remoteView.cy } : own;
+  const useRemoteView = !canDraw && Boolean(remoteView && remoteView.key === boardKey && (remoteView.receivedAt || 0) > own.ts);
+  const view = useRemoteView ? { z: remoteView.z, cx: remoteView.cx, cy: remoteView.cy } : own;
   const z = clampZ(view.z);
   const W = fit.w * z, H = fit.h * z;
   // translate so that (cx, cy) sits at the viewport centre, never letting the page leave the box
@@ -121,8 +144,8 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     return () => ro.disconnect();
   }, []);
 
-  // pixel size of the canvases: quantised to 25% zoom steps so zooming does not re-render on every wheel tick
-  const dpr = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+  // pixel size of the canvases: cap DPR at 1.5 for crisp + 2x faster PDF rendering on phones/high-DPI screens
+  const dpr = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
   const renderZ = Math.ceil(z * 4) / 4;
   const pxW = Math.max(1, Math.min(Math.round(fit.w * renderZ * dpr), 4096));
   const pxH = Math.max(1, Math.round(pxW * ratio));
@@ -150,7 +173,12 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, pxW, pxH);
       renderTask = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: pxW / vpt.width }), canvas: base });
-      renderTask.promise.catch(() => {});
+      renderTask.promise.then(() => {
+        // Prefetch next PDF page in background so page turns feel instant
+        if (!cancelled && pdf.page < pdf.doc.numPages) {
+          pdf.doc.getPage(pdf.page + 1).catch(() => {});
+        }
+      }).catch(() => {});
     }).catch(() => {});
     return () => {
       cancelled = true;
@@ -173,6 +201,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     ctx.setTransform(pxW / BASE_W, 0, 0, pxW / BASE_W, 0, 0);
     const Hh = BASE_W * ratio;
     for (const s of store.get(boardKey)) drawStroke(ctx, s, BASE_W, Hh);
+    for (const s of store.getLive(boardKey)) drawStroke(ctx, s, BASE_W, Hh);
     if (draft) drawStroke(ctx, draft, BASE_W, Hh);
   }, [store, boardKey, pxW, pxH, ratio, draft, version, fit.w]);
 
@@ -184,15 +213,17 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
   useEffect(() => () => clearTimeout(saveTimer.current), [boardKey]);
 
   const norm = (e) => { const r = inkRef.current.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
-  const fire = (message) => { publish?.({ ...message, key: boardKey }); };
+  const fire = (message, opts) => { publish?.({ ...message, key: boardKey }, opts); };
 
-  // ---- view changes (zoom / pan). The presenter's view is broadcast; viewers may detach and move freely.
+  // ---- view changes (zoom / pan). Presenter's changes soft-sync to viewers; viewers can adjust freely anytime.
   const commitView = useCallback((next) => {
     const nz = clampZ(next.z);
     const nextView = { z: nz, cx: Math.min(1, Math.max(0, next.cx)), cy: Math.min(1, Math.max(0, next.cy)) };
-    setOwn(nextView);
-    if (!canDraw) setFollowing(false);
-    else if (Date.now() - lastSent.current > 80) { lastSent.current = Date.now(); publish?.({ type: "wb-view", key: boardKey, ...nextView }); }
+    setOwn({ ...nextView, ts: Date.now() });
+    if (canDraw && Date.now() - lastSent.current > 50) {
+      lastSent.current = Date.now();
+      publish?.({ type: "wb-view", key: boardKey, ...nextView }, { reliable: false });
+    }
   }, [canDraw, publish, boardKey]);
   const zoomAt = (factor, px, py) => {
     const nz = clampZ(z * factor);
@@ -239,7 +270,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     const p = norm(e);
     if (tool === "pointer") {
       setLocalPointer({ x: p[0], y: p[1] });
-      fire({ type: "wb-pointer", x: Math.round(p[0] * 10000) / 10000, y: Math.round(p[1] * 10000) / 10000, active: true });
+      fire({ type: "wb-pointer", x: Math.round(p[0] * 1000) / 1000, y: Math.round(p[1] * 1000) / 1000, active: true }, { reliable: false });
       return;
     }
     if (tool === "eraser") { erase(p); setDraft({ t: "eraser-active", p: [], c: "#000", w: 1 }); return; }
@@ -268,9 +299,9 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
       const p = norm(e);
       setLocalPointer({ x: p[0], y: p[1] });
       const now = Date.now();
-      if (now - pointerSent.current > 33) {
+      if (now - pointerSent.current > 30) {
         pointerSent.current = now;
-        fire({ type: "wb-pointer", x: Math.round(p[0] * 10000) / 10000, y: Math.round(p[1] * 10000) / 10000, active: true });
+        fire({ type: "wb-pointer", x: Math.round(p[0] * 1000) / 1000, y: Math.round(p[1] * 1000) / 1000, active: true }, { reliable: false });
       }
       return;
     }
@@ -279,8 +310,25 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     if (tool === "eraser") { erase(p); return; }
     setDraft((d) => {
       if (!d) return d;
-      if (d.t === "pen" || d.t === "hl") { const last = d.p[d.p.length - 1]; return Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.0015 ? d : { ...d, p: [...d.p, p] }; }
-      return { ...d, p: [d.p[0], p] };
+      let nextDraft;
+      if (d.t === "pen" || d.t === "hl") {
+        const last = d.p[d.p.length - 1];
+        if (Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.002) return d;
+        nextDraft = { ...d, p: [...d.p, p] };
+      } else {
+        nextDraft = { ...d, p: [d.p[0], p] };
+      }
+      // Stream lightweight live stroke preview (~18fps, lossy UDP-like) so students see writing in real time
+      const now = Date.now();
+      if (now - liveSent.current > 55) {
+        liveSent.current = now;
+        const step = nextDraft.p.length > 80 ? Math.ceil(nextDraft.p.length / 80) : 1;
+        const pts = nextDraft.p
+          .filter((_, i) => i % step === 0 || i === nextDraft.p.length - 1)
+          .map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
+        fire({ type: "wb-live", stroke: { ...nextDraft, p: pts } }, { reliable: false });
+      }
+      return nextDraft;
     });
   }
   function up(e) {
@@ -317,7 +365,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
   function leavePointer() {
     if (canDraw && tool === "pointer") {
       setLocalPointer(null);
-      fire({ type: "wb-pointer", active: false });
+      fire({ type: "wb-pointer", active: false }, { reliable: false });
     }
   }
   const activeLaser = (tool === "pointer" && localPointer) || (remotePointer?.active && remotePointer.key === boardKey ? remotePointer : null);
@@ -333,7 +381,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
             <canvas ref={inkRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={leavePointer} className={`absolute inset-0 h-full w-full ${panCursor}`} style={{ touchAction: "none" }} />
             {boardKey.startsWith("file:") && !pdf?.doc && (
               <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-slate-950/35 text-xs font-medium text-white backdrop-blur-[2px]">
-                در حال بارگذاری فایل PDF...
+                {pdfProgress > 0 && pdfProgress < 100 ? `در حال دریافت فایل PDF... ${pdfProgress}٪` : "در حال بارگذاری فایل PDF..."}
               </div>
             )}
             {activeLaser && (
@@ -358,8 +406,8 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
             </button>
           )}
         </div>
-        {!canDraw && remoteView && remoteView.key === boardKey && !following && (
-          <button onClick={() => setFollowing(true)} className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--pop)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] hover:bg-[var(--s3)]"><Link2 className="size-3" />همگام با ارائه‌دهنده</button>
+        {!canDraw && remoteView && remoteView.key === boardKey && !useRemoteView && (
+          <button onClick={() => setOwn((cur) => ({ ...cur, ts: 0 }))} className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--pop)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] hover:bg-[var(--s3)]"><Link2 className="size-3" />همگام با ارائه‌دهنده</button>
         )}
       </div>
       {pager && <div className="flex shrink-0 items-center justify-center gap-2 border-t border-[var(--line)] bg-[var(--pop)] px-2 py-1 text-xs text-[var(--ink)]">{pager.canChange ? (<>

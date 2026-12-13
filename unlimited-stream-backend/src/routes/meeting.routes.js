@@ -316,9 +316,10 @@ router.get('/:channel/files/:fileId', loadTarget, requireViewer, async (req, res
   res.set({
     'Content-Type': inline ? file.mime : 'application/octet-stream',
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    'Accept-Ranges': 'bytes',
     'Cross-Origin-Resource-Policy': 'cross-origin',
     'Content-Security-Policy': `default-src 'none'; media-src 'self'; img-src 'self'; frame-ancestors 'self' ${corsOrigin}`,
-    'Cache-Control': 'private, max-age=3600',
+    'Cache-Control': 'private, max-age=86400, immutable',
   });
   res.removeHeader('X-Frame-Options');
   res.sendFile(full, (err) => { if (err && !res.headersSent) res.status(404).end(); });
