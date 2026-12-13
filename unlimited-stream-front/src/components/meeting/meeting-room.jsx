@@ -243,7 +243,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
     else if (message.type === "ended") setEnded(true);
     else if (message.type === "renamed" && message.name) setForcedName(message.name);
     else if (message.type === "kicked") {
-      setKicked({ banned: Boolean(message.banned) });
+      setKicked({ banned: Boolean(message.banned), durationMinutes: message.durationMinutes || null });
       roomRef.current?.disconnect();
       api.leaveClassSession(channel).catch(() => {});
     }
@@ -485,8 +485,20 @@ function MeetingView({ channel, guest, access, title, organization, organization
       <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center px-4 text-center text-white">
         <div className="room-float w-full max-w-sm space-y-4 rounded-2xl p-6">
           <PhoneOff className="mx-auto size-10 text-rose-400" />
-          <h2 className="text-lg font-semibold">{kicked.banned ? "شما از این کلاس مسدود شدید" : "شما از کلاس خارج شدید"}</h2>
-          <p className="text-sm text-[var(--ink-2)]">{kicked.banned ? "مدیر کلاس دسترسی شما به این کلاس را مسدود کرده است." : "توسط مدیر کلاس از اتاق خارج شدید."}</p>
+          <h2 className="text-lg font-semibold">
+            {kicked.banned
+              ? kicked.durationMinutes
+                ? `شما به مدت ${kicked.durationMinutes} دقیقه مسدود شدید`
+                : "شما از این کلاس مسدود شدید"
+              : "شما از کلاس اخراج شدید"}
+          </h2>
+          <p className="text-sm text-[var(--ink-2)]">
+            {kicked.banned
+              ? kicked.durationMinutes
+                ? `مدیر کلاس دسترسی شما را به مدت ${kicked.durationMinutes} دقیقه مسدود کرده است.`
+                : "مدیر کلاس دسترسی شما به این کلاس را مسدود کرده است."
+              : "توسط مدیر کلاس از اتاق خارج شدید."}
+          </p>
           <button onClick={onLeave} className="w-full rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-white hover:bg-[var(--accent-hover)]">بازگشت به صفحهٔ ورود</button>
         </div>
       </div>

@@ -6,8 +6,10 @@ const moderationSchema = new mongoose.Schema(
   {
     channel: { type: String, lowercase: true, index: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', index: true },
-    // The WordPress user id for students (they have no local User account).
+    // The WordPress/guest user id for students (they have no local User account).
     externalUserId: { type: String, index: true },
+    displayName: { type: String, default: '' },
+    ip: { type: String, default: '', index: true },
     studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', index: true },
     type: { type: String, enum: ['mute', 'ban'], required: true },
     scope: { type: String, enum: ['timed', 'permanent'], required: true },

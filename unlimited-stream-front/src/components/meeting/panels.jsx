@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Crown, Hand, Mic, Video, MonitorUp, UserX, Upload, FileText, Trash2, Presentation, Eye, X, Download, Image as ImageIcon, Film, Music, MoreVertical, Copy, Pencil, PenTool } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Crown, Hand, Mic, ShieldBan, Video, MonitorUp, UserX, Upload, FileText, Trash2, Presentation, Eye, X, Download, Image as ImageIcon, Film, Music, MoreVertical, Copy, Pencil, PenTool } from "lucide-react";
 import { api, API_URL } from "@/lib/api";
 import { initials } from "./tiles";
 import { Tip } from "./tip";
@@ -219,7 +219,7 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
             {kickMenuOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setKickMenuOpen(false)} aria-hidden />
-                <div className="room-float absolute left-0 top-7 z-40 w-40 divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-rose-500/30 p-1 text-right shadow-xl">
+                <div className="room-float absolute left-0 top-7 z-40 w-44 divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-rose-500/30 p-1 text-right shadow-xl">
                   <button
                     type="button"
                     disabled={busy}
@@ -232,11 +232,20 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => { setKickMenuOpen(false); void act({ action: "ban" }); }}
+                    onClick={() => { setKickMenuOpen(false); void act({ action: "ban", scope: "timed", minutes: 10 }); }}
                     className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/25 hover:text-rose-100"
                   >
+                    <ShieldBan className="size-3 shrink-0" />
+                    <span>مسدود ۱۰ دقیقه</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => { setKickMenuOpen(false); void act({ action: "ban", scope: "permanent" }); }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-rose-300 transition hover:bg-rose-500/30 hover:text-white"
+                  >
                     <X className="size-3 shrink-0" />
-                    <span>مسدود کردن (بن)</span>
+                    <span>مسدود دائم</span>
                   </button>
                 </div>
               </>
@@ -368,6 +377,29 @@ export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, o
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [loweringAll, setLoweringAll] = useState(false);
+  const [modOpen, setModOpen] = useState(false);
+  const [modList, setModList] = useState([]);
+  const [modNow, setModNow] = useState(0);
+  const [modLoading, setModLoading] = useState(false);
+
+  const loadModeration = () => {
+    if (!isStaff) return;
+    setModLoading(true);
+    api.listModeration(channel)
+      .then((list) => { setModList(Array.isArray(list) ? list : []); setModNow(Date.now()); })
+      .catch(() => {})
+      .finally(() => setModLoading(false));
+  };
+
+  useEffect(() => {
+    if (!isStaff || !modOpen) return undefined;
+    let alive = true;
+    api.listModeration(channel)
+      .then((list) => { if (alive) { setModList(Array.isArray(list) ? list : []); setModNow(Date.now()); } })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [isStaff, modOpen, channel]);
+
   if (hiddenForStudents) {
     return <p className="m-3 rounded-lg border border-[var(--line)] bg-[var(--s1)] p-3 text-center text-xs leading-6 text-[var(--ink-2)]"><Eye className="mx-auto mb-1.5 size-4 opacity-60" />مدیر کلاس نمایش فهرست شرکت‌کنندگان را غیرفعال کرده است.</p>;
   }
@@ -393,6 +425,12 @@ export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, o
       setLoweringAll(false);
     }
   };
+  const removeRestriction = async (doc) => {
+    try {
+      await api.removeModeration(doc._id || doc.id);
+      setModList((cur) => cur.filter((item) => (item._id || item.id) !== (doc._id || doc.id)));
+    } catch { /* ignore */ }
+  };
   return (
     <div className="space-y-1.5 p-2">
       <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 text-[11px] text-[var(--ink-3)]">
@@ -411,8 +449,60 @@ export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, o
               <span>پایین آوردن همه ({handOrder.length})</span>
             </button>
           )}
+          {isStaff && (
+            <button
+              type="button"
+              onClick={() => { const next = !modOpen; setModOpen(next); if (next) loadModeration(); }}
+              title="فهرست افراد مسدود و در سکوت چت"
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${modOpen ? "bg-rose-500/25 text-rose-100 ring-1 ring-rose-400/40" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)] hover:text-white"}`}
+            >
+              <ShieldBan className="size-3" />
+              <span>مسدود / سکوت{modList.length > 0 ? ` (${modList.length})` : ""}</span>
+            </button>
+          )}
         </div>
       </div>
+      {isStaff && modOpen && (
+        <div className="space-y-1.5 rounded-xl border border-rose-400/25 bg-slate-950/75 p-2 backdrop-blur-md">
+          <div className="flex items-center justify-between px-1 text-[11px]">
+            <span className="font-semibold text-rose-200">فهرست مسدود و سکوت‌های فعال</span>
+            <button type="button" onClick={loadModeration} className="text-[10px] text-sky-300 hover:underline">به‌روزرسانی</button>
+          </div>
+          {modLoading && modList.length === 0 ? (
+            <p className="py-2 text-center text-[11px] text-[var(--ink-3)]">در حال دریافت...</p>
+          ) : modList.length === 0 ? (
+            <p className="py-2 text-center text-[11px] text-[var(--ink-3)]">هیچ کاربر مسدود یا در سکوتی ثبت نشده است.</p>
+          ) : (
+            <div className="max-h-48 space-y-1 overflow-y-auto">
+              {modList.map((item) => {
+                const isBan = item.type === "ban";
+                const name = item.displayName || item.studentId?.name || item.externalUserId || "کاربر";
+                const remMin = item.scope === "timed" && item.expiresAt && modNow ? Math.max(1, Math.ceil((new Date(item.expiresAt).getTime() - modNow) / 60000)) : null;
+                return (
+                  <div key={item._id || item.id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--s1)] px-2 py-1.5 text-[11px]">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-white">{name}</span>
+                        <span className={`shrink-0 rounded px-1.5 py-px text-[10px] font-medium ${isBan ? "bg-rose-500/20 text-rose-200" : "bg-amber-400/20 text-amber-200"}`}>
+                          {isBan ? "مسدود" : "سکوت چت"}{remMin ? ` (${remMin} د)` : " (دائم)"}
+                        </span>
+                      </div>
+                      {item.ip && <p className="mt-0.5 font-mono text-[10px] text-[var(--ink-3)]" dir="ltr">{item.ip}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void removeRestriction(item)}
+                      className="shrink-0 rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-medium text-emerald-200 transition hover:bg-emerald-500/35 hover:text-white"
+                    >
+                      {isBan ? "رفع مسدودیت" : "رفع سکوت"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {rows.length > 12 && <input value={query} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} placeholder="جست‌وجوی نام..." className="h-8 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--ground)] px-2.5 text-xs text-white outline-none placeholder:text-[var(--ink-3)] focus:border-[var(--accent)]" />}
       {filtered.slice(0, limit).map((row) => <ParticipantRow key={row.identity} channel={channel} data={row} isStaff={isStaff} onChanged={onChanged} />)}
       {filtered.length > limit && <button onClick={() => setLimit((l) => l + PAGE)} className="w-full rounded-lg bg-[var(--s2)] py-2 text-xs text-[var(--ink)] hover:bg-[var(--s3)]">نمایش {Math.min(PAGE, filtered.length - limit)} نفر دیگر ({filtered.length - limit} باقی‌مانده)</button>}

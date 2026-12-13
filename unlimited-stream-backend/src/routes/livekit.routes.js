@@ -86,6 +86,11 @@ router.get('/token', async (req, res) => {
     const ALL_PUBLISH_SOURCES = [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO];
 
     const issueForStudent = async ({ who, whoName, userId = null, isGuest = false, phone = '', username = '' }) => {
+      const modService = require('../services/moderation');
+      const activeBan = (await modService.active(channel, who, 'ban')) || (await modService.activeByIp(channel, ip, 'ban'));
+      if (activeBan) {
+        return res.status(403).json({ error: modService.formatBanMessage(activeBan) });
+      }
       const fullIdentity = `student:${who}`;
       const participants = await roomService().listParticipants(roomName(channel)).catch(() => []);
       const alreadyInRoom = participants.some((p) => p.identity === fullIdentity);

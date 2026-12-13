@@ -468,28 +468,22 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
     const isBan = action === 'ban';
     const extId = identity.startsWith('student:') ? identity.slice('student:'.length) : identity;
     if (isBan && extId) {
-      const Moderation = require('../models/Moderation');
-      await Moderation.findOneAndUpdate(
-        { channel: req.channel, externalUserId: extId, type: 'ban' },
-        {
-          channel: req.channel,
-          classId: isClassTarget(req.target) ? req.target._id : null,
-          organizationId: req.target.organizationId || null,
-          externalUserId: extId,
-          type: 'ban',
-          scope: 'permanent',
-          reason: 'مسدودسازی توسط مدیر کلاس',
-          expiresAt: null,
-          createdBy: req.user?._id || null,
-        },
-        { upsert: true, new: true }
-      ).catch(() => {});
+      const modService = require('../services/moderation');
+      const scope = req.body?.scope === 'timed' ? 'timed' : 'permanent';
+      const minutes = scope === 'timed' ? Math.max(1, Number(req.body?.minutes) || 10) : null;
+      await modService.restrict(
+        req.target,
+        extId,
+        { type: 'ban', scope, minutes, reason: 'مسدودسازی توسط مدیر کلاس' },
+        req.user?._id || 'staff'
+      );
+    } else {
+      if (extId) {
+        await RoomSession.deleteMany({ channel: req.channel, externalUserId: extId }).catch(() => {});
+      }
+      await broadcast(req.channel, { type: 'kicked', banned: false }, [identity]);
+      await roomService().removeParticipant(room, identity).catch(() => {});
     }
-    if (extId) {
-      await RoomSession.deleteMany({ channel: req.channel, externalUserId: extId }).catch(() => {});
-    }
-    await broadcast(req.channel, { type: 'kicked', banned: isBan }, [identity]);
-    await roomService().removeParticipant(room, identity).catch(() => {});
   } else if (action === 'lower-hand') {
     await roomService().updateParticipant(room, identity, { attributes: { hand: '0', handAt: '0' } }).catch(() => {});
     await broadcast(req.channel, { type: 'lower-hand' }, [identity]);

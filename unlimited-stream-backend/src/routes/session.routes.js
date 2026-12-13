@@ -43,14 +43,13 @@ router.get('/join', async (req, res) => {
   const target = await findStreamTarget(channel);
   if (!target) return res.status(404).send('کلاس پیدا نشد.');
 
-  const ban = await require('../services/moderation').active(channel, payload.userId, 'ban');
+  const ip = getClientIp(req);
+  const modService = require('../services/moderation');
+  const ban = (await modService.active(channel, payload.userId, 'ban')) || (await modService.activeByIp(channel, ip, 'ban'));
   if (Moderation.isActive(ban)) {
-    return res
-      .status(403)
-      .send(ban.scope === 'permanent' ? 'شما از این کلاس محروم شده‌اید.' : 'شما موقتاً از این کلاس محروم هستید.');
+    return res.status(403).send(modService.formatBanMessage(ban));
   }
 
-  const ip = getClientIp(req);
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
   const deviceCookie = req.cookies?.[`device_${channel}`];
   const existing = await RoomSession.findOne({ channel, externalUserId: payload.userId });
@@ -231,6 +230,11 @@ router.post('/guest/:channel', async (req, res) => {
   }
 
   const ip = getClientIp(req);
+  const modService = require('../services/moderation');
+  const ipBan = await modService.activeByIp(channel, ip, 'ban');
+  if (Moderation.isActive(ipBan)) {
+    return res.status(403).json({ error: modService.formatBanMessage(ipBan) });
+  }
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
   const externalUserId = `guest-${crypto.randomBytes(12).toString('hex')}`;
   const deviceId = crypto.randomUUID();

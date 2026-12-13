@@ -203,14 +203,14 @@ export function LiveChat({ channel, initialEnabled = true, compact = false, head
                         {["mute", "ban"].map((type) => {
                           const active = moderation.restrictionFor(m.externalUserId, type);
                           const isBan = type === "ban";
-                          const label = isBan ? "بن" : "سکوت";
+                          const label = isBan ? "مسدود" : "سکوت چت";
                           const itemCls = isBan
                             ? "justify-center rounded-md py-1.5 text-xs text-rose-200 transition hover:bg-rose-500/25 hover:text-rose-100 focus:bg-rose-500/25 focus:text-rose-100 data-[highlighted]:bg-rose-500/25 data-[highlighted]:text-rose-100"
                             : "justify-center rounded-md py-1.5 text-xs text-white transition hover:bg-[var(--accent-soft)] hover:text-white focus:bg-[var(--accent-soft)] data-[highlighted]:bg-[var(--accent-soft)]";
                           return (
                             <div key={type} className={`divide-y divide-[var(--line)] overflow-hidden rounded-xl border ${isBan ? "border-rose-500/25 bg-rose-500/[0.06]" : "border-[var(--line)] bg-[var(--s1)]"}`}>
                               <DropdownMenuItem disabled={moderation.busy || !moderation.ready} className={itemCls} onClick={() => handleModeration(m, type, "permanent")}>
-                                {active ? (isBan ? "رفع بن (Unban)" : "رفع سکوت (Unmute)") : label}
+                                {active ? (isBan ? "رفع مسدودیت" : "رفع سکوت") : label}
                               </DropdownMenuItem>
                               {!active && (
                                 <DropdownMenuItem disabled={moderation.busy || !moderation.ready} className={itemCls} onClick={() => handleModeration(m, type, "timed")}>
