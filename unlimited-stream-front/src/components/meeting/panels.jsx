@@ -225,14 +225,25 @@ export function RaisedHandsDock({ channel, rows, isStaff, onLowerAllHands }) {
   };
 
   return (
-    <div className="shrink-0 overflow-hidden rounded-xl border border-amber-400/30 bg-amber-400/[0.07]">
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+    <div
+      className="relative shrink-0 overflow-hidden rounded-2xl border border-amber-300/25 backdrop-blur-2xl"
+      style={{
+        background:
+          "linear-gradient(155deg, rgba(251,191,36,0.16) 0%, rgba(17,24,39,0.78) 42%, rgba(15,23,42,0.88) 100%)",
+        boxShadow:
+          "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -1px 0 rgba(251,191,36,0.12), 0 10px 28px -8px rgba(0,0,0,0.45)",
+      }}
+    >
+      <div className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/50 to-transparent" aria-hidden />
+      <div className="flex items-center justify-between gap-2 px-2.5 py-2">
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-amber-200 hover:text-amber-100"
+          className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-amber-100 transition hover:text-white"
         >
-          <Hand className="size-3.5 shrink-0 text-amber-300" />
+          <span className="grid size-5 shrink-0 place-items-center rounded-lg bg-amber-400/20 text-amber-300 ring-1 ring-inset ring-amber-300/30">
+            <Hand className="size-3" />
+          </span>
           <span className="truncate">دست‌های بالا ({raised.length})</span>
           {collapsed ? <ChevronDown className="size-3.5 shrink-0 opacity-75" /> : <ChevronUp className="size-3.5 shrink-0 opacity-75" />}
         </button>
@@ -240,21 +251,25 @@ export function RaisedHandsDock({ channel, rows, isStaff, onLowerAllHands }) {
           type="button"
           disabled={loweringAll}
           onClick={lowerAll}
-          className="shrink-0 rounded-md bg-amber-400/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:opacity-40"
+          className="shrink-0 rounded-lg border border-amber-300/25 bg-amber-400/15 px-2 py-1 text-[11px] font-medium text-amber-100 backdrop-blur-md transition hover:bg-amber-400/25 hover:text-white disabled:opacity-40"
         >
           پایین آوردن همه
         </button>
       </div>
       {!collapsed && (
-        <div className="max-h-[112px] space-y-1 overflow-y-auto px-1.5 pb-1.5">
+        <div className="max-h-[112px] space-y-1 overflow-y-auto px-2 pb-2">
           {raised.map((row, idx) => {
             const micOn = (row.sources || []).includes("microphone");
             const camOn = (row.sources || []).includes("camera");
             const disabled = busyId === row.identity;
             return (
-              <div key={row.identity} className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--s1)] px-2 py-1">
-                <span className="shrink-0 rounded bg-amber-400/20 px-1 text-[10px] font-semibold tabular-nums text-amber-200" dir="ltr">#{idx + 1}</span>
-                <p className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">{row.name || row.identity}</p>
+              <div
+                key={row.identity}
+                className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-900/55 px-2 py-1 backdrop-blur-md transition hover:border-amber-300/30 hover:bg-slate-900/75"
+                style={{ boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08)" }}
+              >
+                <span className="shrink-0 rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-200 ring-1 ring-inset ring-amber-300/25" dir="ltr">#{idx + 1}</span>
+                <p className="min-w-0 flex-1 truncate text-xs font-medium text-white">{row.name || row.identity}</p>
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
@@ -262,7 +277,7 @@ export function RaisedHandsDock({ channel, rows, isStaff, onLowerAllHands }) {
                     title={micOn ? "لغو میکروفون" : "اجازهٔ میکروفون"}
                     aria-label="میکروفون"
                     onClick={() => act(row.identity, { action: micOn ? "revoke-source" : "grant", source: "microphone" })}
-                    className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${micOn ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}
+                    className={`grid size-6 place-items-center rounded-lg transition disabled:opacity-40 ${micOn ? "bg-emerald-500/85 text-white shadow-sm shadow-emerald-500/30" : "bg-white/[0.08] text-slate-200 hover:bg-white/[0.16] hover:text-white"}`}
                   >
                     <Mic className="size-3.5" />
                   </button>
@@ -272,7 +287,7 @@ export function RaisedHandsDock({ channel, rows, isStaff, onLowerAllHands }) {
                     title={camOn ? "لغو دوربین" : "اجازهٔ دوربین"}
                     aria-label="دوربین"
                     onClick={() => act(row.identity, { action: camOn ? "revoke-source" : "grant", source: "camera" })}
-                    className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${camOn ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}
+                    className={`grid size-6 place-items-center rounded-lg transition disabled:opacity-40 ${camOn ? "bg-emerald-500/85 text-white shadow-sm shadow-emerald-500/30" : "bg-white/[0.08] text-slate-200 hover:bg-white/[0.16] hover:text-white"}`}
                   >
                     <Video className="size-3.5" />
                   </button>
@@ -282,7 +297,7 @@ export function RaisedHandsDock({ channel, rows, isStaff, onLowerAllHands }) {
                     title="پایین آوردن دست"
                     aria-label="پایین آوردن دست"
                     onClick={() => act(row.identity, { action: "lower-hand" })}
-                    className="grid size-6 place-items-center rounded-md bg-[var(--s2)] text-[var(--ink-2)] transition hover:bg-rose-500/25 hover:text-rose-200 disabled:opacity-40"
+                    className="grid size-6 place-items-center rounded-lg bg-white/[0.08] text-slate-300 transition hover:bg-rose-500/30 hover:text-rose-100 disabled:opacity-40"
                   >
                     <X className="size-3.5" />
                   </button>
