@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Crown, Hand, Mic, Video, MonitorUp, UserX, Upload, FileText, Trash2, Presentation, Eye, X, Download, Image as ImageIcon, Film, Music, MoreVertical, Copy, Pencil, PenTool } from "lucide-react";
+import { ChevronDown, ChevronUp, Crown, Hand, Mic, Video, MonitorUp, UserX, Upload, FileText, Trash2, Presentation, Eye, X, Download, Image as ImageIcon, Film, Music, MoreVertical, Copy, Pencil, PenTool } from "lucide-react";
 import { api, API_URL } from "@/lib/api";
 import { initials } from "./tiles";
 import { Tip } from "./tip";
@@ -196,6 +196,105 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
 }
 
 const PAGE = 60;
+
+// Compact, collapsible FIFO raised-hands queue dock above Chat (staff-only, auto-hides when empty).
+export function RaisedHandsDock({ channel, rows, isStaff, onLowerAllHands }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [busyId, setBusyId] = useState("");
+  const [loweringAll, setLoweringAll] = useState(false);
+
+  if (!isStaff) return null;
+  const raised = rows
+    .filter((r) => r.handRaised && !r.isStaff && !r.isLocal)
+    .sort((a, b) => (a.handAt || 0) - (b.handAt || 0));
+  if (raised.length === 0) return null;
+
+  const act = async (identity, payload) => {
+    setBusyId(identity);
+    try { await api.meetingParticipantAction(channel, identity, payload); } catch { /* ignore */ } finally { setBusyId(""); }
+  };
+
+  const lowerAll = async () => {
+    setLoweringAll(true);
+    try {
+      await api.meetingLowerAllHands(channel);
+      onLowerAllHands?.();
+    } catch { /* ignore */ } finally {
+      setLoweringAll(false);
+    }
+  };
+
+  return (
+    <div className="shrink-0 overflow-hidden rounded-xl border border-amber-400/30 bg-amber-400/[0.07]">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-amber-200 hover:text-amber-100"
+        >
+          <Hand className="size-3.5 shrink-0 text-amber-300" />
+          <span className="truncate">دست‌های بالا ({raised.length})</span>
+          {collapsed ? <ChevronDown className="size-3.5 shrink-0 opacity-75" /> : <ChevronUp className="size-3.5 shrink-0 opacity-75" />}
+        </button>
+        <button
+          type="button"
+          disabled={loweringAll}
+          onClick={lowerAll}
+          className="shrink-0 rounded-md bg-amber-400/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:opacity-40"
+        >
+          پایین آوردن همه
+        </button>
+      </div>
+      {!collapsed && (
+        <div className="max-h-[112px] space-y-1 overflow-y-auto px-1.5 pb-1.5">
+          {raised.map((row, idx) => {
+            const micOn = (row.sources || []).includes("microphone");
+            const camOn = (row.sources || []).includes("camera");
+            const disabled = busyId === row.identity;
+            return (
+              <div key={row.identity} className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--s1)] px-2 py-1">
+                <span className="shrink-0 rounded bg-amber-400/20 px-1 text-[10px] font-semibold tabular-nums text-amber-200" dir="ltr">#{idx + 1}</span>
+                <p className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">{row.name || row.identity}</p>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    title={micOn ? "لغو میکروفون" : "اجازهٔ میکروفون"}
+                    aria-label="میکروفون"
+                    onClick={() => act(row.identity, { action: micOn ? "revoke-source" : "grant", source: "microphone" })}
+                    className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${micOn ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}
+                  >
+                    <Mic className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    title={camOn ? "لغو دوربین" : "اجازهٔ دوربین"}
+                    aria-label="دوربین"
+                    onClick={() => act(row.identity, { action: camOn ? "revoke-source" : "grant", source: "camera" })}
+                    className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${camOn ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}
+                  >
+                    <Video className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    title="پایین آوردن دست"
+                    aria-label="پایین آوردن دست"
+                    onClick={() => act(row.identity, { action: "lower-hand" })}
+                    className="grid size-6 place-items-center rounded-md bg-[var(--s2)] text-[var(--ink-2)] transition hover:bg-rose-500/25 hover:text-rose-200 disabled:opacity-40"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, onChanged, onLowerAllHands }) {
   const [query, setQuery] = useState("");

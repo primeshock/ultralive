@@ -9,7 +9,7 @@ import { api, API_URL } from "@/lib/api";
 import { useClassRoom } from "./use-room";
 import { AudioSink, ParticipantTile, VideoSurface, trackOf } from "./tiles";
 import { ContentViewer } from "./content-viewer";
-import { ParticipantsPanel, FilesPanel, Quality } from "./panels";
+import { ParticipantsPanel, RaisedHandsDock, FilesPanel, Quality } from "./panels";
 import { ModeSwitch } from "./mode-switch";
 import { ContentRail, HeaderActions, ClassSettingsButton, EndSessionButton, Toggle, pollAnchor } from "./rail";
 import { Stage } from "./stage";
@@ -525,6 +525,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
               {tab === "chat" && (
                 <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
                   <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
+                  <RaisedHandsDock channel={channel} rows={rows} isStaff={isStaff} onLowerAllHands={() => flash("دست همهٔ شرکت‌کنندگان پایین آورده شد.")} />
                   <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
                       headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} reactionsEnabled={settings.reactionsEnabled !== false} onEnabled={setChatOn} onMode={setChatMode} onReactions={(v) => updateSettings({ reactionsEnabled: v })} flash={flash} /> : null}
                       reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} reactions={reactions} /> : null} /></div>
