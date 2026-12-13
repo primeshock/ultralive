@@ -38,6 +38,12 @@ Multi-tenant SaaS virtual classroom & live streaming platform (Skyroom / Alocom 
 
 ## 3. Remaining Roadmap (Next Phases)
 
+### Phase 8.5 — Classroom UI Cohesion, Diagnostics, Network Popover, Chat Reactions & Noise Cancellation
+- **Diagnostics Icon & Bottom Toolbar Placement:** Replace settings-like icon with a distinct Diagnostics icon (`AudioWaveform`/`Stethoscope`), move button from top header to the bottom control bar, and align modal styling with the classroom's `room-float` glass design.
+- **High-Sensitivity Audio Test & Built-in Noise Cancellation:** Amplified non-linear mic level meter + toggleable **Noise Suppression**, **Echo Cancellation**, and **Voice Enhancement (Auto-Gain)** applied to LiveKit microphone capture.
+- **Clickable Connection Quality Popover:** Clicking the green signal bars in `RoomHeader` (both Desktop & Studio) displays live **Ping (RTT)**, **Jitter**, **Packet Loss**, and bitrate telemetry.
+- **Instagram-Style Chat Reaction Bubble + Admin Toggle:** Move reactions out of the stage toolbar into a hover/click bubble beside the chat input, with an admin `reactionsEnabled` toggle in Class Settings.
+
 ### Phase 9 — Server & Admin Security Hardening (Isolated Admin Access)
 - **Decouple Admin Portal from Public Site:** Move admin/owner login off the main public domain/routes (e.g., dedicated subdomain or secret path + IP allowlist / Nginx basic auth / optional 2FA TOTP) so admin panels are never discoverable from the public marketing site.
 - **Endpoint Rate Limiting & Brute-Force Protection:** Strict rate limits on `/api/auth/login`, `/api/session/guest/:channel`, `/api/session/join`, `/api/livekit/token`, and `/api/livekit/monitor-token/:token`.

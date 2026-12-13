@@ -30,7 +30,7 @@ function MessageText({ text }) {
   );
 }
 
-export function LiveChat({ channel, initialEnabled = true, compact = false, headerExtra = null, footerSlot = null }) {
+export function LiveChat({ channel, initialEnabled = true, compact = false, headerExtra = null, footerSlot = null, reactionSlot = null }) {
   const { user } = useAuth();
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
@@ -247,22 +247,25 @@ export function LiveChat({ channel, initialEnabled = true, compact = false, head
 
       {footerSlot}
 
-      <form onSubmit={sendMessage} className="mx-3 mb-3 mt-2 flex shrink-0 items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--s2)] p-1 transition-colors focus-within:border-[var(--accent)]">
-        <button type="button" onClick={() => setShowEmoji((s) => !s)} className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--ink-3)] transition-colors hover:bg-[var(--s3)] hover:text-[var(--ink)]" aria-label="ایموجی">
-          <Smile className="size-[18px]" />
-        </button>
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          className="h-8 min-w-0 flex-1 bg-transparent px-1 text-[13px] text-white !outline-none focus-visible:!outline-none placeholder:text-[var(--ink-3)] disabled:cursor-not-allowed"
-          placeholder={!chatEnabled ? (canModerate ? "چت برای دانش‌آموزان بسته است" : "چت بسته است") : connected ? "پیام بنویس..." : "در حال اتصال..."}
-          disabled={!canSend}
-          maxLength={300}
-        />
-        <button type="submit" disabled={!canSend || !text.trim()} aria-label="ارسال" className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white shadow-[0_4px_12px_-4px_rgb(10_123_196/.7)] transition hover:bg-[var(--accent-hover)] disabled:bg-[var(--s3)] disabled:text-[var(--ink-3)] disabled:shadow-none">
-          <Send className="size-4 -scale-x-100" />
-        </button>
-      </form>
+      <div className="mx-3 mb-3 mt-2 flex shrink-0 items-center gap-1.5">
+        <form onSubmit={sendMessage} className="flex min-w-0 flex-1 items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--s2)] p-1 transition-colors focus-within:border-[var(--accent)]">
+          <button type="button" onClick={() => setShowEmoji((s) => !s)} className="grid size-8 shrink-0 place-items-center rounded-full text-[var(--ink-3)] transition-colors hover:bg-[var(--s3)] hover:text-[var(--ink)]" aria-label="ایموجی">
+            <Smile className="size-[18px]" />
+          </button>
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="h-8 min-w-0 flex-1 bg-transparent px-1 text-[13px] text-white !outline-none focus-visible:!outline-none placeholder:text-[var(--ink-3)] disabled:cursor-not-allowed"
+            placeholder={!chatEnabled ? (canModerate ? "چت برای دانش‌آموزان بسته است" : "چت بسته است") : connected ? "پیام بنویس..." : "در حال اتصال..."}
+            disabled={!canSend}
+            maxLength={300}
+          />
+          <button type="submit" disabled={!canSend || !text.trim()} aria-label="ارسال" className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white shadow-[0_4px_12px_-4px_rgb(10_123_196/.7)] transition hover:bg-[var(--accent-hover)] disabled:bg-[var(--s3)] disabled:text-[var(--ink-3)] disabled:shadow-none">
+            <Send className="size-4 -scale-x-100" />
+          </button>
+        </form>
+        {reactionSlot}
+      </div>
     </div>
   );
 }

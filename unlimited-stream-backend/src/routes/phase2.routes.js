@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { requireAuth } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/requireRole');
@@ -171,9 +172,14 @@ router.post('/classes', async (req, res) => {
     return res.status(403).json({ error: 'حالت استودیویی در پلن فعلی این سازمان فعال نیست.' });
   }
   const payload = normalizedClassPayload(req.body);
-  if (!payload.title || !payload.slug) {
-    return res.status(400).json({ error: 'عنوان و slug الزامی هستند.' });
+  if (!payload.title) {
+    return res.status(400).json({ error: 'عنوان کلاس الزامی است.' });
   }
+  const cleanPrefix = String(payload.slug || 'cls').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15) || 'cls';
+  const secureHash = crypto.randomBytes(4).toString('hex');
+  const secureSlug = `${cleanPrefix}_${secureHash}`;
+  payload.slug = secureSlug;
+  payload.channel = secureSlug;
   const guestAccess = payload.guestAccess || Boolean(req.organizationContext?.guestAccessDefault);
   const classDoc = await Class.create({
     ...payload,

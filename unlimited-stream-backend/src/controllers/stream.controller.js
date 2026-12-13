@@ -51,6 +51,8 @@ async function getChannel(req, res) {
       showParticipantsToStudents: target.settings?.showParticipantsToStudents !== false,
       studentsMayRaiseHand: target.settings?.studentsMayRaiseHand !== false,
       allowAllMicrophones: Boolean(target.settings?.allowAllMicrophones),
+      roomLocked: Boolean(target.settings?.roomLocked),
+      reactionsEnabled: target.settings?.reactionsEnabled !== false,
     };
     channel.appearance = target.settings?.appearance || organization?.classAppearance || {};
     channel.organization = organization ? { id: organization._id, name: organization.brandName || organization.name, logoUrl: organization.logoVersion ? `/api/organization-logos/${organization._id}.png?v=${organization.logoVersion}` : null } : null;

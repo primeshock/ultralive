@@ -96,6 +96,7 @@ function meetingSettings(target) {
     studentsMayRaiseHand: s.studentsMayRaiseHand !== false,
     allowAllMicrophones: Boolean(s.allowAllMicrophones),
     roomLocked: Boolean(s.roomLocked),
+    reactionsEnabled: s.reactionsEnabled !== false,
     stage: { content: s.stage?.content || null, boardOpen: Boolean(s.stage?.boardOpen), page: s.stage?.page || 1, boardPage: s.stage?.boardPage || 1 },
   };
 }
@@ -132,7 +133,7 @@ router.post('/:channel/settings', loadTarget, requireStaff, requireClass, async 
   const body = req.body || {};
   const settings = { ...(req.target.settings || {}) };
   const prevAllowAllMics = Boolean(settings.allowAllMicrophones);
-  for (const key of ['showParticipantsToStudents', 'studentsMayRaiseHand', 'allowAllMicrophones', 'roomLocked']) {
+  for (const key of ['showParticipantsToStudents', 'studentsMayRaiseHand', 'allowAllMicrophones', 'roomLocked', 'reactionsEnabled']) {
     if (typeof body[key] === 'boolean') settings[key] = body[key];
   }
   req.target.settings = settings;

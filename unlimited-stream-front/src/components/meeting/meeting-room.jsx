@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Mic, MicOff, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Clock, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, ArrowLeftRight, ChevronDown, Timer, LogOut } from "lucide-react";
+import { AudioWaveform, BarChart3, Heart, Mic, MicOff, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { LiveChat } from "@/components/live-chat";
-import { PollWidget } from "@/components/poll-widget";
+import { NetworkMonitor } from "@/components/network-monitor";
+import { collectRtcStats } from "@/lib/livekit-stats";
 import { api, API_URL } from "@/lib/api";
 import { useClassRoom } from "./use-room";
 import { AudioSink, ParticipantTile, VideoSurface, trackOf } from "./tiles";
@@ -19,7 +20,27 @@ import { PanelBoundary } from "./boundary";
 import { ClassPoll } from "./class-poll";
 import { ChatMenu } from "./chat-menu";
 import { RoomHeader, EndCountdown } from "./room-header";
-import { DeviceTestModal } from "./device-test-modal";
+import { DeviceTestModal, getAudioPrefs } from "./device-test-modal";
+
+function ReactionBubble({ onSend }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      {open && (
+        <div className="room-float absolute bottom-11 left-0 z-40 flex items-center gap-1 rounded-full px-2 py-1 shadow-xl">
+          {["❤️", "👏", "👍", "🔥", "❓"].map((emoji) => (
+            <button key={emoji} type="button" onClick={() => { onSend(emoji); setOpen(false); }} className="grid size-8 place-items-center rounded-full text-base transition hover:scale-125 hover:bg-[var(--s2)]">
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ارسال ری‌اکشن" title="ری‌اکشن سریع" className="grid size-10 place-items-center rounded-full border border-[var(--line-strong)] bg-[var(--s2)] text-rose-400 transition hover:scale-105 hover:bg-[var(--s3)]">
+        <Heart className="size-4 fill-current" />
+      </button>
+    </div>
+  );
+}
 
 function ToolButton({ icon: Icon, label, onClick, active, danger, showLabel }) {
   const tone = danger ? "bg-rose-500/90 text-white hover:bg-rose-400" : active ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]" : "glass-btn text-white";
@@ -44,9 +65,11 @@ export function MeetingRoom(props) {
 }
 
 function MeetingView({ channel, guest, access, title, organization, organizationLogo, appearance, appearanceStyle, mode, studioAllowed: initialStudioAllowed = false, maxConcurrentWebcams: initialMaxWebcams = 4, onModeChange, isStaff, chatEnabled, chatMode: initialChatMode, initialSettings, onLeave, session, bus }) {
-  const [settings, setSettings] = useState({ showParticipantsToStudents: initialSettings?.showParticipantsToStudents !== false, studentsMayRaiseHand: initialSettings?.studentsMayRaiseHand !== false, allowAllMicrophones: Boolean(initialSettings?.allowAllMicrophones) });
+  const [settings, setSettings] = useState({ showParticipantsToStudents: initialSettings?.showParticipantsToStudents !== false, studentsMayRaiseHand: initialSettings?.studentsMayRaiseHand !== false, allowAllMicrophones: Boolean(initialSettings?.allowAllMicrophones), roomLocked: Boolean(initialSettings?.roomLocked), reactionsEnabled: initialSettings?.reactionsEnabled !== false });
   const [studioAllowed, setStudioAllowed] = useState(Boolean(initialStudioAllowed));
   const [maxWebcams, setMaxWebcams] = useState(initialMaxWebcams || 4);
+  const [monitorOpen, setMonitorOpen] = useState(false);
+  const [netStats, setNetStats] = useState(null);
   const [stage, setStage] = useState(EMPTY_STAGE);
   const [files, setFiles] = useState([]);
   const [tab, setTab] = useState("chat");
@@ -81,7 +104,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
 
   const flash = useCallback((text, ms = 4000) => { setNotice(text); setTimeout(() => setNotice(null), ms); }, []);
   const applyState = useCallback((state) => {
-    setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand, allowAllMicrophones: Boolean(state.settings.allowAllMicrophones), roomLocked: Boolean(state.settings.roomLocked) }));
+    setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand, allowAllMicrophones: Boolean(state.settings.allowAllMicrophones), roomLocked: Boolean(state.settings.roomLocked), reactionsEnabled: state.settings.reactionsEnabled !== false }));
     if (typeof state.studioAllowed === "boolean") setStudioAllowed(state.studioAllowed);
     if (typeof state.maxConcurrentWebcams === "number") setMaxWebcams(state.maxConcurrentWebcams);
     setStage({ ...EMPTY_STAGE, ...state.settings.stage });
@@ -243,7 +266,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
           return;
         }
         if (!turningOn) await release(src);
-        else if (kind === "mic") await acquire(() => local.setMicrophoneEnabled(true));
+        else if (kind === "mic") await acquire(() => local.setMicrophoneEnabled(true, getAudioPrefs()));
         else await acquire(() => local.setCameraEnabled(true));
       } else {
         await local.setScreenShareEnabled(!screenOn,
@@ -308,6 +331,18 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const updateStage = (patch) => api.meetingStage(channel, patch).then(({ stage: next }) => setStage({ ...EMPTY_STAGE, ...next })).catch((e) => flash(e.message));
   const updateSettings = (patch) => { setSettings((c) => ({ ...c, ...patch })); api.meetingSettings(channel, patch).catch(() => {}); };
 
+  useEffect(() => {
+    if (!room || !monitorOpen) return undefined;
+    let alive = true;
+    const poll = async () => {
+      const stats = await collectRtcStats({ room });
+      if (alive) setNetStats(stats);
+    };
+    poll();
+    const id = setInterval(poll, 2500);
+    return () => { alive = false; clearInterval(id); };
+  }, [room, monitorOpen]);
+
   if (state === "failed") {
     return <div className="grid h-full place-items-center p-8 text-center text-white"><div><WifiOff className="mx-auto mb-3 size-8 text-rose-300" /><p className="font-medium">اتصال به کلاس برقرار نشد</p><p className="mt-1 text-sm text-[var(--ink-3)]">{error}</p><div className="mt-4 flex flex-wrap items-center justify-center gap-3"><button onClick={() => window.location.reload()} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm">تلاش دوباره</button>{isStaff && <ModeSwitch channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onModeChange} />}</div></div></div>;
   }
@@ -320,9 +355,23 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const hidePeople = !isStaff && !settings.showParticipantsToStudents;
   const tabs = TABS.filter(([id]) => id !== "people" || !hidePeople);
 
+  const qualityNode = (
+    <span className="relative">
+      <button onClick={() => setMonitorOpen((o) => !o)} aria-expanded={monitorOpen} aria-label="پینگ و کیفیت اتصال" title="بررسی پینگ، جیتر و پایداری اتصال" className="flex items-center gap-1.5 rounded-full bg-[var(--s2)] px-2.5 py-1.5 transition hover:bg-[var(--s3)]">
+        <Quality value={local?.connectionQuality} />
+      </button>
+      {monitorOpen && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => setMonitorOpen(false)} aria-hidden />
+          <div className="absolute left-0 top-10 z-30"><NetworkMonitor stats={netStats || { connectionQuality: local?.connectionQuality }} /></div>
+        </>
+      )}
+    </span>
+  );
+
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
-      <RoomHeader guest={guest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} quality={local?.connectionQuality} onDeviceTest={() => setDeviceTestOpen(true)} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
+      <RoomHeader guest={guest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
         {isStaff && <HeaderActions channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
       </RoomHeader>
 
@@ -359,7 +408,8 @@ function MeetingView({ channel, guest, access, title, organization, organization
                 <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
                   <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
                   <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
-                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null} /></div>
+                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null}
+                      reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} /> : null} /></div>
                 </div>
               )}
               {tab === "files" && <FilesPanel channel={channel} files={files} sharedId={stage.content?.id} isStaff={canControl} onChanged={refresh} onShare={(fileId) => updateStage({ fileId })} recordings={recordings} />}
@@ -383,11 +433,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
             {canUse("camera") && <ToolButton icon={camOn ? Video : VideoOff} label={camOn ? "بستن دوربین" : "دوربین"} active={camOn} onClick={() => toggle("cam")} />}
             {canUse("screen") && <ToolButton icon={screenOn ? MonitorOff : MonitorUp} label={screenOn ? "توقف اشتراک" : "اشتراک صفحه"} active={screenOn} onClick={() => toggle("screen")} />}
             {!isStaff && settings.studentsMayRaiseHand && <ToolButton showLabel icon={Hand} label={handRaised ? "پایین آوردن دست" : "بالا بردن دست"} active={handRaised} onClick={toggleHand} />}
-            <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--s1)] px-1.5 py-1">
-              {["👏", "👍", "❤️", "❓"].map((emoji) => (
-                <button key={emoji} type="button" onClick={() => sendReaction(emoji)} title="ارسال واکنش سریع" className="grid size-7 place-items-center rounded-lg text-sm transition hover:scale-110 hover:bg-[var(--s2)]">{emoji}</button>
-              ))}
-            </div>
+            <ToolButton icon={AudioWaveform} label="عیب‌یابی صدا و دوربین (نویزکنسلینگ)" onClick={() => setDeviceTestOpen(true)} />
           </div>
         </main>
 

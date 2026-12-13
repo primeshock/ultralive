@@ -8,7 +8,8 @@ export function NetworkMonitor({ stats }) {
   const [text, tone] = LABEL[stats?.connectionQuality] || ["در حال اتصال", "text-[var(--ink-2)]"];
   const rows = [
     ["وضعیت اتصال", <span key="q" className={tone}>{text}</span>],
-    ["تأخیر", dash(stats?.rttMs, " ms")],
+    ["پینگ (تأخیر)", dash(stats?.rttMs, " ms")],
+    ["جیتر (نوسان)", dash(stats?.jitterMs, " ms")],
     ["افت بسته", dash(stats?.packetLossPct, "٪")],
     ["سرعت دریافت", dash(stats?.incomingBitrateKbps ?? stats?.bitrateKbps, " kbps")],
     ["کیفیت تصویر", stats?.resolution ? `${stats.resolution.height}p` : "—"],

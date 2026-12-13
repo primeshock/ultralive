@@ -289,6 +289,7 @@ export function HeaderActions({ channel, settings, mode, studioAllowed = true, o
           <Toggle checked={settings.showParticipantsToStudents} onChange={(v) => onSettings({ showParticipantsToStudents: v })} label="نمایش فهرست افراد به دانش‌آموز" />
           <Toggle checked={settings.studentsMayRaiseHand} onChange={(v) => onSettings({ studentsMayRaiseHand: v })} label="اجازهٔ بالا بردن دست" />
           <Toggle checked={Boolean(settings.allowAllMicrophones)} onChange={(v) => onSettings({ allowAllMicrophones: v })} label="دسترسی همگانی میکروفون (همه)" />
+          <Toggle checked={settings.reactionsEnabled !== false} onChange={(v) => onSettings({ reactionsEnabled: v })} label="امکان ارسال ری‌اکشن در چت" />
           <Toggle checked={Boolean(settings.roomLocked)} onChange={(v) => onSettings({ roomLocked: v })} label="قفل کردن کلاس (بستن ورود جدید)" />
           <div className="mt-3 px-1">
             <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>

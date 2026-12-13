@@ -46,7 +46,7 @@ export function collectRtcStats({ room, track }) {
 
     report.forEach((entry) => {
       if (entry.type === "codec") codecs.set(entry.id, entry);
-      if (entry.type === "inbound-rtp" && entry.kind === "video" && !entry.isRemote) inbound = entry;
+      if (entry.type === "inbound-rtp" && !entry.isRemote && (entry.kind === "video" || !inbound)) inbound = entry;
       if (entry.type === "remote-inbound-rtp") remoteInbound = entry;
       if (entry.type === "candidate-pair" && entry.state === "succeeded" && entry.nominated) selectedPair = entry;
     });

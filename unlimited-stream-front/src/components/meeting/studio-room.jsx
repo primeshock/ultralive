@@ -107,7 +107,7 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
 
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
-      <RoomHeader guest={guest} title={info.streamTitle || info.displayName || "کلاس زنده"} organization={info.organization?.name} organizationLogo={info.organization?.logoUrl ? (info.organization.logoUrl.startsWith("http") ? info.organization.logoUrl : `${API_URL}${info.organization.logoUrl}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onDeviceTest={() => setDeviceTestOpen(true)} onLeave={() => { studioRoom?.disconnect(); onLeave?.(); }}>
+      <RoomHeader guest={guest} title={info.streamTitle || info.displayName || "کلاس زنده"} organization={info.organization?.name} organizationLogo={info.organization?.logoUrl ? (info.organization.logoUrl.startsWith("http") ? info.organization.logoUrl : `${API_URL}${info.organization.logoUrl}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { studioRoom?.disconnect(); onLeave?.(); }}>
         {isStaff && <HeaderActions channel={channel} settings={settings} mode="studio" studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
       </RoomHeader>
 
