@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyRound, Activity, BarChart3, BookOpen, Building2, CheckCircle2, ClipboardList, Copy, Database, Eye, EyeOff, ExternalLink, FileText, Film, LayoutDashboard, LockKeyhole, Plus, RefreshCw, Server, Settings, ShieldCheck, Trash2, Users, Wifi, X } from "lucide-react";
+import { KeyRound, Activity, BarChart3, BookOpen, Building2, CheckCircle2, ClipboardList, Copy, Database, Download, Eye, EyeOff, ExternalLink, FileText, Film, LayoutDashboard, LockKeyhole, Plus, RefreshCw, Server, Settings, ShieldCheck, Trash2, Upload, Users, Wifi, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -224,6 +224,102 @@ function ClassesClosed({ classes, selected, setSelected, editing, setEditing, se
 
 function Classes(props) { return <ClassesClosed {...props} />; }
 
+function ClassFileManager({ channel }) {
+  const [files, setFiles] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [message, setMessage] = useState("");
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.meetingState(channel)
+      .then((res) => { if (alive) { setFiles(Array.isArray(res?.files) ? res.files : []); setLoading(false); } })
+      .catch(() => { if (alive) { setFiles([]); setLoading(false); } });
+    return () => { alive = false; };
+  }, [channel]);
+
+  async function refreshFiles() {
+    try {
+      const res = await api.meetingState(channel);
+      setFiles(Array.isArray(res?.files) ? res.files : []);
+    } catch { /* ignore */ }
+  }
+
+  async function handleUpload(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploading(true);
+    setMessage("");
+    try {
+      await api.meetingUploadFile(channel, file);
+      await refreshFiles();
+      setMessage(`فایل «${file.name}» با موفقیت آپلود شد و در کلاس قابل نمایش است.`);
+    } catch (err) {
+      setMessage(err.message || "آپلود فایل انجام نشد.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleDelete(file) {
+    if (!window.confirm(`فایل «${file.name}» حذف شود؟`)) return;
+    setMessage("");
+    try {
+      await api.meetingDeleteFile(channel, file.id);
+      setFiles((cur) => cur.filter((f) => f.id !== file.id));
+      setMessage("فایل حذف شد.");
+    } catch (err) {
+      setMessage(err.message || "حذف فایل انجام نشد.");
+    }
+  }
+
+  const fmtSize = (b) => (!b ? "—" : b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / (1024 * 1024)).toFixed(1)} MB`);
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-border/80 bg-muted/25 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-sm font-medium">مدیریت فایل‌های کلاس ({files.length})</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">فایل‌های PDF، تصویر، ویدیو یا صوت را پیش از شروع کلاس آپلود یا مدیریت کنید</p>
+        </div>
+        <div>
+          <input ref={inputRef} type="file" onChange={handleUpload} className="hidden" />
+          <Button type="button" size="sm" disabled={uploading} onClick={() => inputRef.current?.click()}>
+            <Upload className="ml-1.5 size-4" />{uploading ? "در حال آپلود..." : "آپلود فایل برای کلاس"}
+          </Button>
+        </div>
+      </div>
+      {message && <p className="text-xs text-muted-foreground">{message}</p>}
+      {loading ? (
+        <p className="text-xs text-muted-foreground">در حال دریافت فایل‌ها...</p>
+      ) : files.length === 0 ? (
+        <p className="rounded-lg border border-dashed p-3 text-center text-xs text-muted-foreground">هنوز فایلی برای این کلاس آپلود نشده است.</p>
+      ) : (
+        <div className="max-h-56 space-y-1.5 overflow-y-auto">
+          {files.map((f) => (
+            <div key={f.id} className="flex items-center justify-between gap-2 rounded-lg border bg-background/60 px-3 py-2 text-xs">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{f.name}</p>
+                <p className="text-[11px] text-muted-foreground" dir="ltr">{fmtSize(f.size)}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <Button type="button" size="icon" variant="ghost" aria-label="دانلود فایل" onClick={() => window.open(`${API_URL}${f.url}?download=1`, "_blank", "noopener,noreferrer")}>
+                  <Download className="size-4" />
+                </Button>
+                <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label="حذف فایل" onClick={() => void handleDelete(f)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ClassOperations({ selected, legacy, onUpdated, allowStudioMode = false }) {
   const [mode, setMode] = useState(selected.mode || "desktop");
   const [studioEnabled, setStudioEnabled] = useState(Boolean(selected.studioEnabled));
@@ -240,7 +336,7 @@ function ClassOperations({ selected, legacy, onUpdated, allowStudioMode = false 
       setStudioError(err.message || "تغییر وضعیت حالت استودیویی انجام نشد.");
     }
   }
-  return <details className="admin-disclosure" open><summary>ابزارهای کلاس</summary><div className="admin-disclosure-content space-y-4">{canUseStudio && <div className="space-y-2 rounded-xl border p-3 text-xs"><AccessSwitch checked={studioEnabled} onChange={(v) => void toggleStudio(v)} label="فعال بودن حالت استودیویی برای این کلاس" detail="با غیرفعال کردن، حالت استودیویی از منوی تنظیمات داخل کلاس حذف می‌شود." />{studioError && <p className="text-xs text-destructive">{studioError}</p>}{Boolean(selected.studioAllowed ?? studioEnabled) && <div className="flex flex-wrap items-center gap-3 pt-1"><span className="font-medium">حالت فعلی کلاس:</span><span className="rounded-xl bg-slate-900 p-0.5"><ModeSwitch channel={selected.slug} mode={mode} studioAllowed={Boolean(selected.studioAllowed ?? studioEnabled)} onChange={(next) => { setMode(next); onUpdated?.({ ...selected, mode: next }); }} /></span></div>}</div>}<ClassAccessControls selected={selected} onUpdated={onUpdated} /><div className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-xs"><span className="font-medium">گزارش حضور و غیاب:</span><Button size="sm" variant="outline" onClick={() => { window.location.href = `${API_URL}/api/classes/${selected.id || selected.slug}/reports/attendance?format=csv`; }}>دانلود CSV (قابل‌باز در Excel)</Button></div><LegacyClassOperations selected={selected} legacy={legacy} allowStudioMode={canUseStudio && studioEnabled} /></div></details>;
+  return <details className="admin-disclosure" open><summary>ابزارهای کلاس</summary><div className="admin-disclosure-content space-y-4">{canUseStudio && <div className="space-y-2 rounded-xl border p-3 text-xs"><AccessSwitch checked={studioEnabled} onChange={(v) => void toggleStudio(v)} label="فعال بودن حالت استودیویی برای این کلاس" detail="با غیرفعال کردن، حالت استودیویی از منوی تنظیمات داخل کلاس حذف می‌شود." />{studioError && <p className="text-xs text-destructive">{studioError}</p>}{Boolean(selected.studioAllowed ?? studioEnabled) && <div className="flex flex-wrap items-center gap-3 pt-1"><span className="font-medium">حالت فعلی کلاس:</span><span className="rounded-xl bg-slate-900 p-0.5"><ModeSwitch channel={selected.slug} mode={mode} studioAllowed={Boolean(selected.studioAllowed ?? studioEnabled)} onChange={(next) => { setMode(next); onUpdated?.({ ...selected, mode: next }); }} /></span></div>}</div>}<ClassAccessControls selected={selected} onUpdated={onUpdated} /><ClassFileManager key={`files:${selected.slug}`} channel={selected.slug} /><div className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-xs"><span className="font-medium">گزارش حضور و غیاب:</span><Button size="sm" variant="outline" onClick={() => { window.location.href = `${API_URL}/api/classes/${selected.id || selected.slug}/reports/attendance?format=csv`; }}>دانلود CSV (قابل‌باز در Excel)</Button></div><LegacyClassOperations selected={selected} legacy={legacy} allowStudioMode={canUseStudio && studioEnabled} /></div></details>;
 }
 
 function AcademicModeration({ classId, attendance }) {

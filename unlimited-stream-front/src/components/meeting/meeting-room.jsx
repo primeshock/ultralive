@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioWaveform, BarChart3, ChevronUp, Heart, Mic, MicOff, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, VolumeX } from "lucide-react";
+import { AudioWaveform, BarChart3, ChevronUp, Clock, Mic, MicOff, ThumbsUp, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, VolumeX } from "lucide-react";
 import { LiveChat } from "@/components/live-chat";
 import { NetworkMonitor } from "@/components/network-monitor";
 import { collectRtcStats } from "@/lib/livekit-stats";
@@ -11,7 +11,7 @@ import { AudioSink, ParticipantTile, VideoSurface, trackOf } from "./tiles";
 import { ContentViewer } from "./content-viewer";
 import { ParticipantsPanel, FilesPanel, Quality } from "./panels";
 import { ModeSwitch } from "./mode-switch";
-import { ContentRail, HeaderActions, ClassSettingsButton, Toggle, pollAnchor } from "./rail";
+import { ContentRail, HeaderActions, ClassSettingsButton, EndSessionButton, Toggle, pollAnchor } from "./rail";
 import { Stage } from "./stage";
 import { AnnotatedSurface, loadPdf } from "./annotated-surface";
 import { createBoardStore } from "./board-store";
@@ -22,7 +22,7 @@ import { ChatMenu } from "./chat-menu";
 import { RoomHeader, EndCountdown } from "./room-header";
 import { DeviceTestModal, getAudioPrefs } from "./device-test-modal";
 
-function ReactionBubble({ onSend }) {
+function ReactionBubble({ onSend, reactions = [] }) {
   const [open, setOpen] = useState(false);
   const closeTimer = useRef(null);
   const openMenu = () => {
@@ -36,10 +36,23 @@ function ReactionBubble({ onSend }) {
   useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
   return (
     <div className="relative shrink-0" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+      {reactions.length > 0 && (
+        <div className="pointer-events-none absolute bottom-12 left-0 z-30 flex flex-col items-start gap-1">
+          {reactions.map((r) => (
+            <span
+              key={r.id}
+              className="reaction-bubble-anim room-float flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-sm text-white shadow-lg"
+            >
+              <span className="text-base leading-none">{r.emoji}</span>
+              {r.name && <span className="max-w-[110px] truncate text-[11px] text-[var(--ink-2)]">{r.name}</span>}
+            </span>
+          ))}
+        </div>
+      )}
       {open && (
         <div className="absolute bottom-full left-0 z-40 pb-2" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
           <div className="room-float flex items-center gap-1 rounded-full px-2 py-1.5 shadow-xl">
-            {["❤️", "👏", "👍", "🔥", "❓"].map((emoji) => (
+            {["👍", "👎", "❤️", "👏", "🔥", "❓"].map((emoji) => (
               <button key={emoji} type="button" onClick={() => { onSend(emoji); setOpen(false); }} className="grid size-8 place-items-center rounded-full text-base transition hover:scale-125 hover:bg-[var(--s2)]">
                 {emoji}
               </button>
@@ -47,8 +60,8 @@ function ReactionBubble({ onSend }) {
           </div>
         </div>
       )}
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ارسال ری‌اکشن" title="ری‌اکشن سریع" className="grid size-10 place-items-center rounded-full border border-[var(--line-strong)] bg-[var(--s2)] text-rose-400 transition hover:scale-105 hover:bg-[var(--s3)]">
-        <Heart className="size-4 fill-current" />
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ارسال ری‌اکشن" title="ری‌اکشن سریع" className="grid size-10 place-items-center rounded-full border border-[var(--line-strong)] bg-[var(--s2)] text-sky-300 transition hover:scale-105 hover:bg-[var(--s3)]">
+        <ThumbsUp className="size-4" />
       </button>
     </div>
   );
@@ -71,40 +84,45 @@ function MicControlButton({ micOn, onToggle, isStaff, allowAllMicrophones, onTog
     return <ToolButton icon={micOn ? Mic : MicOff} label={micOn ? "بستن میکروفون" : "میکروفون"} active={micOn} onClick={onToggle} />;
   }
 
-  const tone = micOn ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]" : "glass-btn text-white";
+  const shellTone = micOn ? "bg-[var(--accent)] text-white" : "glass-btn text-white";
   return (
     <div className="group relative flex items-center" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
       {open && (
-        <div className="absolute bottom-full right-0 z-50 w-64 pb-2" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+        <div className="absolute bottom-full right-0 z-50 w-56 pb-2" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
           <div dir="rtl" className="room-float rounded-2xl p-3 text-white shadow-2xl">
             <p className="mb-2 px-1 text-xs font-semibold text-[var(--ink-2)]">مدیریت میکروفون کلاس</p>
-            <Toggle checked={allowAllMicrophones} onChange={(v) => onToggleAllMics(v)} label="دسترسی همگانی میکروفون (همه)" />
+            <Toggle checked={allowAllMicrophones} onChange={(v) => onToggleAllMics(v)} label="دسترسی همگانی میکروفون" />
             <button
               type="button"
               onClick={() => { onMuteAll(); setOpen(false); }}
-              className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/15 px-3 py-2.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25"
+              className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25"
             >
               <VolumeX className="size-3.5" />
-              بی‌صدا کردن همه (Mute All)
+              بی‌صدا کردن همه
             </button>
           </div>
         </div>
       )}
-      <div className="flex items-center overflow-hidden rounded-xl">
-        <Tip label={micOn ? "بستن میکروفون" : "میکروفون"} side="top">
-          <button type="button" onClick={onToggle} aria-label={micOn ? "بستن میکروفون" : "میکروفون"} className={`flex items-center gap-2 rounded-r-xl px-3.5 py-2.5 text-xs font-medium transition ${tone}`}>
-            {micOn ? <Mic className="size-[18px]" /> : <MicOff className="size-[18px]" />}
-          </button>
-        </Tip>
+      <div className={`inline-flex h-10 items-stretch overflow-hidden rounded-xl transition ${shellTone}`}>
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
           aria-label="تنظیمات میکروفون کلاس"
           title="تنظیمات میکروفون کلاس"
-          className={`flex items-center justify-center border-r border-white/15 px-1.5 py-2.5 text-white/80 transition hover:text-white ${tone} ${open ? "opacity-100" : "opacity-75 group-hover:opacity-100"}`}
+          className="flex w-6 items-center justify-center border-l border-white/15 text-white/80 transition hover:bg-white/10 hover:text-white"
         >
           <ChevronUp className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
         </button>
+        <Tip label={micOn ? "بستن میکروفون" : "میکروفون"} side="top">
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label={micOn ? "بستن میکروفون" : "میکروفون"}
+            className="flex items-center justify-center px-3.5 text-xs font-medium transition hover:bg-white/10"
+          >
+            {micOn ? <Mic className="size-[18px]" /> : <MicOff className="size-[18px]" />}
+          </button>
+        </Tip>
       </div>
     </div>
   );
@@ -113,14 +131,14 @@ function MicControlButton({ micOn, onToggle, isStaff, allowAllMicrophones, onTog
 function ToolButton({ icon: Icon, label, onClick, active, danger, showLabel }) {
   const tone = danger ? "bg-rose-500/90 text-white hover:bg-rose-400" : active ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]" : "glass-btn text-white";
   const btn = (
-    <button onClick={onClick} aria-label={label} className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${tone}`}>
+    <button onClick={onClick} aria-label={label} className={`flex h-10 items-center gap-2 rounded-xl px-3.5 text-xs font-medium transition ${tone}`}>
       <Icon className="size-[18px]" />{showLabel && <span className="whitespace-nowrap">{label}</span>}
     </button>
   );
   return showLabel ? btn : <Tip label={label} side="top">{btn}</Tip>;
 }
 
-const TABS = [["chat", "چت", MessageSquare], ["files", "فایل‌ها", FolderOpen], ["people", "افراد", Users]];
+const TABS = [["chat", "چت", MessageSquare], ["people", "افراد", Users], ["files", "فایل‌ها", FolderOpen]];
 const EMPTY_STAGE = { content: null, boardOpen: false, page: 1, boardPage: 1 };
 
 export function MeetingRoom(props) {
@@ -160,6 +178,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [pollPos, setPollPos] = useState(null);
   const [camMax, setCamMax] = useState(false);
   const [remoteViews, setRemoteViews] = useState({});
+  const [remotePointer, setRemotePointer] = useState(null);
   const [pollTick, setPollTick] = useState(0);
   const [identity, setIdentity] = useState(null);
   const [serverMeta, setServerMeta] = useState({});
@@ -188,6 +207,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
 
   const onData = useCallback((message) => {
     if (message.type === "wb-view") setRemoteViews((cur) => ({ ...cur, [message.key]: { key: message.key, z: message.z, cx: message.cx, cy: message.cy } }));
+    else if (message.type === "wb-pointer") setRemotePointer(message.active ? { key: message.key, x: message.x, y: message.y, active: true } : null);
     else if (message.type?.startsWith("wb-")) store.apply(message);
     else if (message.type === "stage") { setStage({ ...EMPTY_STAGE, ...message.stage }); setBoardMax((m) => Math.max(m, message.stage?.boardPage || 1)); }
     else if (message.type === "settings") setSettings((cur) => ({ ...cur, ...message.settings }));
@@ -269,7 +289,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
     panels.push({
       id: "content", title: stage.content.name, onClose: canControl ? () => updateStage({ fileId: null }) : undefined, closeLabel: "بستن سند",
       node: isPdf ? (
-        <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} canDraw={canDrawBoard} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
+        <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} canDraw={canDrawBoard} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} remotePointer={remotePointer} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
           pager={{ page: stage.page, total: pdfDoc?.numPages || stage.page, canChange: canControl, canAdd: false, set: (n) => { const total = pdfDoc?.numPages || n; setStage((s) => ({ ...s, page: Math.min(Math.max(1, n), total) })); api.meetingStage(channel, { page: Math.min(Math.max(1, n), total) }).catch(() => {}); } }} />
       ) : <ContentViewer content={stage.content} />,
     });
@@ -277,7 +297,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   if (stage.boardOpen) {
     panels.push({
       id: "board", title: "تخته", onClose: canControl ? () => updateStage({ boardOpen: false }) : undefined, closeLabel: "بستن تخته", node: (
-        <AnnotatedSurface store={store} channel={channel} boardKey={`board:${stage.boardPage}`} pdf={null} canDraw={canDrawBoard} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
+        <AnnotatedSurface store={store} channel={channel} boardKey={`board:${stage.boardPage}`} pdf={null} canDraw={canDrawBoard} remoteView={remoteViews[`board:${stage.boardPage}`]} remotePointer={remotePointer} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
           pager={{ page: stage.boardPage, total: boardMax, canChange: canControl, canAdd: true, set: (n) => { const next = Math.max(1, Math.min(n, 200)); setBoardMax((m) => Math.max(m, next)); setStage((s) => ({ ...s, boardPage: next })); api.meetingStage(channel, { boardPage: next }).catch(() => {}); } }} />
       ),
     });
@@ -418,6 +438,26 @@ function MeetingView({ channel, guest, access, title, organization, organization
     return <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center text-center text-white"><div><PhoneOff className="mx-auto mb-4 size-10 text-[var(--accent-ink)]" /><h2 className="text-lg font-semibold">کلاس به پایان رسید</h2><p className="mt-1 text-sm text-[var(--ink-2)]">از حضور شما سپاسگزاریم.</p><button onClick={onLeave} className="mt-5 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium">خروج</button></div></div>;
   }
 
+  const hasStaffInRoom = participants.some((p) => p.identity.startsWith("staff:"));
+  if (!isStaff && state === "connected" && !hasStaffInRoom) {
+    return (
+      <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center px-4 text-center text-white">
+        <div className="room-float w-full max-w-md space-y-4 rounded-2xl p-6">
+          <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+            <Clock className="size-7 animate-pulse" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-semibold text-white">اپراتور هنوز وارد کلاس نشده است</h2>
+            <p className="text-sm leading-6 text-[var(--ink-2)]">کلاس «{title}» هنوز توسط اپراتور یا مدرس شروع نشده است. لطفاً منتظر بمانید؛ به محض ورود اپراتور به‌صورت خودکار وارد کلاس می‌شوید.</p>
+          </div>
+          <button type="button" onClick={() => { room?.disconnect(); onLeave?.(); }} className="rounded-xl bg-[var(--s2)] px-5 py-2.5 text-xs font-medium text-[var(--ink)] transition hover:bg-[var(--s3)]">
+            خروج از صفحهٔ انتظار
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const sideMode = side === "auto" ? "normal" : side;
   const sideWidth = "md:w-[360px] md:min-w-[360px] md:max-w-[360px]";
   const hidePeople = !isStaff && !settings.showParticipantsToStudents;
@@ -482,7 +522,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
                   <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
                   <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
                       headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} reactionsEnabled={settings.reactionsEnabled !== false} onEnabled={setChatOn} onMode={setChatMode} onReactions={(v) => updateSettings({ reactionsEnabled: v })} flash={flash} /> : null}
-                      reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} /> : null} /></div>
+                      reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} reactions={reactions} /> : null} /></div>
                 </div>
               )}
               {tab === "files" && <FilesPanel channel={channel} files={files} sharedId={stage.content?.id} isStaff={canControl} onChanged={refresh} onShare={(fileId) => updateStage({ fileId })} recordings={recordings} />}
@@ -523,29 +563,19 @@ function MeetingView({ channel, guest, access, title, organization, organization
             {canUse("screen") && <ToolButton icon={screenOn ? MonitorOff : MonitorUp} label={screenOn ? "توقف اشتراک" : "اشتراک صفحه"} active={screenOn} onClick={() => toggle("screen")} />}
             {!isStaff && settings.studentsMayRaiseHand && <ToolButton showLabel icon={Hand} label={handRaised ? "پایین آوردن دست" : "بالا بردن دست"} active={handRaised} onClick={toggleHand} />}
             {isStaff && <ClassSettingsButton channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} direction="up" variant="toolbar" />}
+            {isStaff && <EndSessionButton channel={channel} endsAt={endsAt} flash={flash} />}
           </div>
         </main>
 
         {canControl && (
           <div className="order-first shrink-0 md:order-last max-md:overflow-x-auto">
-            <ContentRail channel={channel} access={isStaff ? access : null} flash={flash} stage={stage} files={files} onStage={updateStage} drawable={drawable} ink={ink} onInk={(patch) => setInk((cur) => ({ ...cur, ...patch }))} onInkAction={runInk} pollOpen={pollOpen} onPoll={(e) => { setPollPos(pollAnchor(e)); setPollOpen((o) => !o); setSide((cur) => (cur === "hidden" ? "auto" : cur)); setTab("chat"); }} />
+            <ContentRail channel={channel} access={isStaff ? access : null} flash={flash} stage={stage} files={files} onStage={updateStage} onFilesChanged={refresh} drawable={drawable} ink={ink} onInk={(patch) => setInk((cur) => ({ ...cur, ...patch }))} onInkAction={runInk} pollOpen={pollOpen} onPoll={(e) => { setPollPos(pollAnchor(e)); setPollOpen((o) => !o); setSide((cur) => (cur === "hidden" ? "auto" : cur)); setTab("chat"); }} />
           </div>
         )}
       </div>
 
       <AudioSink participants={participants} />
       <DeviceTestModal open={deviceTestOpen} onClose={() => setDeviceTestOpen(false)} />
-
-      {reactions.length > 0 && (
-        <div className="pointer-events-none fixed bottom-20 left-6 z-40 flex flex-col items-start gap-1.5">
-          {reactions.map((r) => (
-            <span key={r.id} className="room-float flex items-center gap-1.5 rounded-full px-3 py-1 text-sm text-white shadow-lg">
-              <span className="text-base">{r.emoji}</span>
-              {r.name && <span className="max-w-[140px] truncate text-xs text-[var(--ink-2)]">{r.name}</span>}
-            </span>
-          ))}
-        </div>
-      )}
       {state === "reconnecting" && <div className="pointer-events-none absolute inset-x-0 top-14 z-40 mx-auto flex w-fit items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-medium text-slate-900"><Loader2 className="size-3.5 animate-spin" />اتصال قطع شد؛ در حال اتصال دوباره...</div>}
       {notice && <div className="pointer-events-none absolute inset-x-0 top-16 z-30 mx-auto w-fit max-w-[90vw] room-float rounded-2xl px-5 py-3 text-sm">{notice}</div>}
       {endsAt && !isStaff && <EndCountdown endsAt={endsAt} floating />}

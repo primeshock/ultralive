@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil, Highlighter, Eraser, Minus, Square, Circle, MoveUpRight, Type, Hand, ChevronRight, ChevronLeft, Plus, ZoomIn, ZoomOut, RotateCcw, Link2 } from "lucide-react";
+import { Pencil, Highlighter, Eraser, Minus, Square, Circle, MoveUpRight, Type, Hand, MousePointer2, ChevronRight, ChevronLeft, Plus, ZoomIn, ZoomOut, RotateCcw, Link2 } from "lucide-react";
 import { api, API_URL } from "@/lib/api";
 import { useBoardVersion } from "./board-store";
 
@@ -10,7 +10,7 @@ const MAX_Z = 5;
 const COLORS = ["#111827", "#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#ffffff"]; // taste-skill-ignore (pen colours are user data)
 const WIDTHS = [3, 6, 12];
 const TOOLS = [
-  ["pan", Hand, "جابه‌جایی صفحه"], ["pen", Pencil, "قلم"], ["hl", Highlighter, "هایلایت"], ["eraser", Eraser, "پاک‌کن"],
+  ["pointer", MousePointer2, "پوینتر لیزری"], ["pan", Hand, "جابه‌جایی صفحه"], ["pen", Pencil, "قلم"], ["hl", Highlighter, "هایلایت"], ["eraser", Eraser, "پاک‌کن"],
   ["line", Minus, "خط"], ["rect", Square, "مستطیل"], ["ellipse", Circle, "بیضی"], ["arrow", MoveUpRight, "فلش"], ["text", Type, "متن"],
 ];
 
@@ -81,13 +81,14 @@ const clampZ = (z) => Math.min(MAX_Z, Math.max(1, z));
  * One drawing surface: blank board or a single PDF page, with live shared annotations,
  * zoom + drag-to-pan (mouse, touch, pinch) for everybody, and an optional "follow presenter" view.
  */
-export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publish, pager, ink, registerActions, onActivate, remoteView }) {
+export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publish, pager, ink, registerActions, onActivate, remoteView, remotePointer }) {
   const box = useRef(null), baseRef = useRef(null), inkRef = useRef(null), saveTimer = useRef(null), mine = useRef([]);
-  const pointers = useRef(new Map()), gesture = useRef(null), lastSent = useRef(0);
+  const pointers = useRef(new Map()), gesture = useRef(null), lastSent = useRef(0), pointerSent = useRef(0);
   const [vp, setVp] = useState({ w: 0, h: 0 });
   const [pdfRatio, setRatio] = useState(9 / 16);
   const ratio = pdf ? pdfRatio : 9 / 16;
   const [draft, setDraft] = useState(null);
+  const [localPointer, setLocalPointer] = useState(null);
   const [own, setOwn] = useState({ z: 1, cx: 0.5, cy: 0.5 }); // own view: zoom + centre in page coordinates (0..1)
   const [following, setFollowing] = useState(true);
   const version = useBoardVersion(store);
@@ -214,6 +215,11 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     if (panning) { gesture.current = { type: "pan", x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; return; }
     onActivate?.(boardKey);
     const p = norm(e);
+    if (tool === "pointer") {
+      setLocalPointer({ x: p[0], y: p[1] });
+      fire({ type: "wb-pointer", x: Math.round(p[0] * 10000) / 10000, y: Math.round(p[1] * 10000) / 10000, active: true });
+      return;
+    }
     if (tool === "eraser") { erase(p); setDraft({ t: "eraser-active", p: [], c: "#000", w: 1 }); return; }
     if (tool === "text") {
       const text = window.prompt("متن را وارد کنید");
@@ -234,6 +240,16 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     }
     if (g?.type === "pan") {
       commitView({ z, cx: g.cx - (e.clientX - g.x) / W, cy: g.cy - (e.clientY - g.y) / H });
+      return;
+    }
+    if (canDraw && tool === "pointer") {
+      const p = norm(e);
+      setLocalPointer({ x: p[0], y: p[1] });
+      const now = Date.now();
+      if (now - pointerSent.current > 33) {
+        pointerSent.current = now;
+        fire({ type: "wb-pointer", x: Math.round(p[0] * 10000) / 10000, y: Math.round(p[1] * 10000) / 10000, active: true });
+      }
       return;
     }
     if (!draft || !canDraw) return;
@@ -276,16 +292,32 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
     return () => registerActions?.(boardKey, null);
   });
 
+  function leavePointer() {
+    if (canDraw && tool === "pointer") {
+      setLocalPointer(null);
+      fire({ type: "wb-pointer", active: false });
+    }
+  }
+  const activeLaser = (tool === "pointer" && localPointer) || (remotePointer?.active && remotePointer.key === boardKey ? remotePointer : null);
   const btn = "grid size-8 shrink-0 place-items-center rounded-lg transition";
   const gbtn = "grid size-7 place-items-center rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] text-white transition hover:bg-[var(--s3)] disabled:opacity-40";
-  const panCursor = !canDraw || tool === "pan" ? (z > 1 ? "cursor-grab" : "") : "cursor-crosshair";
+  const panCursor = !canDraw || tool === "pan" ? (z > 1 ? "cursor-grab" : "") : tool === "pointer" ? "cursor-none" : "cursor-crosshair";
   return (
     <div className="relative flex h-full w-full flex-col">
       <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-[var(--ground)]">
         {fit.w > 0 && (
           <div className="absolute left-0 top-0 will-change-transform" style={{ width: W, height: H, transform: `translate(${tx}px, ${ty}px)` }}>
             <canvas ref={baseRef} className="absolute inset-0 h-full w-full" />
-            <canvas ref={inkRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} className={`absolute inset-0 h-full w-full ${panCursor}`} style={{ touchAction: "none" }} />
+            <canvas ref={inkRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={leavePointer} className={`absolute inset-0 h-full w-full ${panCursor}`} style={{ touchAction: "none" }} />
+            {activeLaser && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2"
+                style={{ left: `${activeLaser.x * 100}%`, top: `${activeLaser.y * 100}%` }}
+              >
+                <span className="block size-3.5 rounded-full bg-rose-500 shadow-[0_0_16px_5px_rgba(244,63,94,0.85)] ring-2 ring-white/90" />
+              </span>
+            )}
           </div>
         )}
         <div className="absolute bottom-2 left-2 z-10 flex items-center gap-1" dir="ltr">

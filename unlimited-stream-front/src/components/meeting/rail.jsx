@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PenTool, FileText, BarChart3, Settings2, Presentation, X, Timer, Pause, Play, Square, Undo2, Trash2, Ban, Shapes, Palette, Link2, Users, Copy } from "lucide-react";
+import { PenTool, FileText, BarChart3, Settings2, Presentation, X, Timer, Pause, Play, Square, Undo2, Trash2, Ban, Shapes, Palette, Link2, Users, Copy, PhoneOff, Upload, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { ModeSwitch } from "./mode-switch";
 import { Tip } from "./tip";
 import { INK_TOOLS, INK_COLORS, INK_WIDTHS } from "./annotated-surface";
 
-const PRIMARY = ["pan", "pen", "hl", "eraser", "text"];
+const PRIMARY = ["pointer", "pan", "pen", "hl", "eraser", "text"];
 const SHAPES = ["line", "rect", "ellipse", "arrow"];
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
@@ -187,10 +187,32 @@ function Tool({ icon: Icon, label, active, onClick, danger }) {
  * Side rail = content controls ONLY. What it shows follows what is on stage:
  * always: whiteboard / document / poll. While a PDF or whiteboard is open: the annotation toolkit.
  */
-export function ContentRail({ channel, access, flash, stage, files, onStage, drawable, ink, onInk, onInkAction, pollOpen, onPoll }) {
+export function ContentRail({ channel, access, flash, stage, files, onStage, onFilesChanged, drawable, ink, onInk, onInkAction, pollOpen, onPoll }) {
   const [open, toggle, close] = usePop();
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const docFileInput = useRef(null);
   const hasDoc = Boolean(stage.content);
   const dock = useDock();
+
+  async function uploadDirectFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingDoc(true);
+    try {
+      const uploaded = await api.meetingUploadFile(channel, file);
+      onFilesChanged?.();
+      if (uploaded?.inline && uploaded?.id) {
+        onStage({ fileId: uploaded.id });
+        close();
+      }
+      flash?.("فایل با موفقیت آپلود و به فهرست فایل‌ها اضافه شد.");
+    } catch (err) {
+      flash?.(err.message || "آپلود فایل انجام نشد.");
+    } finally {
+      setUploadingDoc(false);
+    }
+  }
   return (
     <nav ref={dock} aria-label="کنترل محتوا" className="flex flex-row flex-wrap items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--s1)] p-0.5 md:max-h-full md:gap-1 md:py-3 md:w-[52px] md:flex-col md:flex-nowrap md:overflow-y-auto md:overflow-x-hidden">
       <RailButton icon={PenTool} label="تخته" active={stage.boardOpen} onClick={() => onStage({ boardOpen: !stage.boardOpen })} />
@@ -232,7 +254,17 @@ export function ContentRail({ channel, access, flash, stage, files, onStage, dra
 
       {open?.id === "doc" && (
         <Pop anchor={open.rect} title="نمایش محتوای بارگذاری‌شده" onClose={close}>
-          {files.length === 0 && <p className="p-3 text-center text-xs leading-6 text-[var(--ink-3)]">هنوز فایلی بارگذاری نشده است. از تب «فایل‌ها» PDF، تصویر، ویدیو یا صوت بارگذاری کنید.</p>}
+          <input ref={docFileInput} type="file" onChange={uploadDirectFile} className="hidden" />
+          <button
+            type="button"
+            disabled={uploadingDoc}
+            onClick={() => docFileInput.current?.click()}
+            className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-medium text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+          >
+            {uploadingDoc ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+            {uploadingDoc ? "در حال آپلود فایل..." : "آپلود مستقیم فایل جدید"}
+          </button>
+          {files.length === 0 && <p className="p-3 text-center text-xs leading-6 text-[var(--ink-3)]">هنوز فایلی بارگذاری نشده است. می‌توانید همین‌جا مستقیماً PDF، تصویر، ویدیو یا صوت آپلود کنید.</p>}
           {files.map((f) => (
             <button key={f.id} disabled={!f.inline} onClick={() => { onStage({ fileId: f.id }); close(); }} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-right text-xs transition hover:bg-[var(--s2)] disabled:opacity-40 ${stage.content?.id === f.id ? "bg-emerald-500/15 text-emerald-200" : "text-[var(--ink)]"}`}>
               <Presentation className="size-3.5 shrink-0" /><span className="min-w-0 flex-1 truncate">{f.name}</span>
@@ -292,7 +324,7 @@ export function RecordControl({ rec, onAction }) {
 }
 
 /** Reusable Class Settings trigger + popover (direction="up" in bottom toolbar, "down" in top header). */
-export function ClassSettingsButton({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, direction = "up", variant = "toolbar" }) {
+export function ClassSettingsButton({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, direction = "up", variant = "toolbar", includeEndSession = false }) {
   const [open, toggle, close] = usePop();
   const end = async (minutes) => { try { await api.meetingEnd(channel, minutes); if (minutes) flash(`کلاس ${minutes} دقیقهٔ دیگر بسته می‌شود.`); } catch (e) { flash(e.message); } close(); };
   const active = open?.id === "set";
@@ -313,16 +345,76 @@ export function ClassSettingsButton({ channel, settings, mode, studioAllowed = t
           <Toggle checked={settings.showParticipantsToStudents} onChange={(v) => onSettings({ showParticipantsToStudents: v })} label="نمایش فهرست افراد به دانش‌آموز" />
           <Toggle checked={settings.studentsMayRaiseHand} onChange={(v) => onSettings({ studentsMayRaiseHand: v })} label="اجازهٔ بالا بردن دست" />
           <Toggle checked={Boolean(settings.roomLocked)} onChange={(v) => onSettings({ roomLocked: v })} label="قفل کردن کلاس (بستن ورود جدید)" />
-          <div className="mt-3 px-0.5">
-            <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>
-            <button onClick={() => end(0)} className="w-full rounded-xl bg-rose-700/80 px-3 py-2.5 text-[13px] font-medium text-rose-50 transition hover:bg-rose-500">پایان جلسه</button>
-            <p className="px-1 pb-1.5 pt-3 text-xs text-[var(--ink-3)]">یا بعد از مدتی (شمارش معکوس برای همه):</p>
-            <div className="grid grid-cols-4 gap-1.5">{[5, 10, 15, 30].map((m) => <button key={m} onClick={() => end(m)} className="rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] py-2 text-xs font-medium text-white transition hover:bg-[var(--s3)]">{m} د</button>)}</div>
-            {endsAt && <button onClick={() => { api.meetingCancelEnd(channel).catch(() => {}); close(); }} className="mt-2 w-full rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] px-3 py-2 text-xs text-[var(--ink)] transition hover:bg-[var(--s3)]">لغو پایان زمان‌دار</button>}
-          </div>
+          {includeEndSession && (
+            <div className="mt-3 px-0.5">
+              <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>
+              <button onClick={() => end(0)} className="w-full rounded-xl bg-rose-700/80 px-3 py-2.5 text-[13px] font-medium text-rose-50 transition hover:bg-rose-500">پایان جلسه</button>
+              <p className="px-1 pb-1.5 pt-3 text-xs text-[var(--ink-3)]">یا بعد از مدتی (شمارش معکوس برای همه):</p>
+              <div className="grid grid-cols-4 gap-1.5">{[5, 10, 15, 30].map((m) => <button key={m} onClick={() => end(m)} className="rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] py-2 text-xs font-medium text-white transition hover:bg-[var(--s3)]">{m} د</button>)}</div>
+              {endsAt && <button onClick={() => { api.meetingCancelEnd(channel).catch(() => {}); close(); }} className="mt-2 w-full rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] px-3 py-2 text-xs text-[var(--ink)] transition hover:bg-[var(--s3)]">لغو پایان زمان‌دار</button>}
+            </div>
+          )}
         </Pop>
       )}
     </>
+  );
+}
+
+/** Dedicated red End-Session PhoneOff button at the left end of the bottom toolbar with hover/click timing popover. */
+export function EndSessionButton({ channel, endsAt, flash }) {
+  const [open, setOpen] = useState(false);
+  const closeTimer = useRef(null);
+  const openMenu = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    setOpen(true);
+  };
+  const scheduleClose = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => setOpen(false), 180);
+  };
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
+
+  const end = async (minutes) => {
+    try {
+      await api.meetingEnd(channel, minutes);
+      if (minutes) flash(`کلاس ${minutes} دقیقهٔ دیگر بسته می‌شود.`);
+    } catch (e) {
+      flash(e.message || "پایان جلسه انجام نشد.");
+    }
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+      {open && (
+        <div className="absolute bottom-full left-0 z-50 w-64 pb-2" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+          <div dir="rtl" className="room-float rounded-2xl p-3 text-white shadow-2xl">
+            <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>
+            <button type="button" onClick={() => end(0)} className="w-full rounded-xl bg-rose-600 px-3 py-2.5 text-[13px] font-medium text-white transition hover:bg-rose-500">پایان فوری جلسه</button>
+            <p className="px-1 pb-1.5 pt-3 text-[11px] text-[var(--ink-3)]">یا بعد از مدتی (شمارش معکوس برای همه):</p>
+            <div className="grid grid-cols-4 gap-1.5">
+              {[5, 10, 15, 30].map((m) => (
+                <button key={m} type="button" onClick={() => end(m)} className="rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] py-2 text-xs font-medium text-white transition hover:bg-[var(--s3)]">{m} د</button>
+              ))}
+            </div>
+            {endsAt && (
+              <button type="button" onClick={() => { api.meetingCancelEnd(channel).catch(() => {}); setOpen(false); }} className="mt-2 w-full rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] px-3 py-2 text-xs text-[var(--ink)] transition hover:bg-[var(--s3)]">
+                لغو پایان زمان‌دار
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-label="پایان جلسه"
+        title="پایان جلسه"
+        className="flex h-10 items-center justify-center rounded-xl bg-rose-600 px-3.5 text-white shadow-sm shadow-rose-600/30 transition hover:bg-rose-500"
+      >
+        <PhoneOff className="size-[18px]" />
+      </button>
+    </div>
   );
 }
 
@@ -330,7 +422,7 @@ export function ClassSettingsButton({ channel, settings, mode, studioAllowed = t
 export function HeaderActions({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, rec, onRec, hideSettings = false }) {
   return (
     <>
-      {!hideSettings && <ClassSettingsButton channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onMode} onSettings={onSettings} flash={flash} endsAt={endsAt} direction="down" variant="header" />}
+      {!hideSettings && <ClassSettingsButton channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onMode} onSettings={onSettings} flash={flash} endsAt={endsAt} direction="down" variant="header" includeEndSession />}
       <RecordControl rec={rec} onAction={onRec} />
     </>
   );

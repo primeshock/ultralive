@@ -91,7 +91,7 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
     return <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center text-center text-white"><div><PhoneOff className="mx-auto mb-4 size-10 text-[var(--accent-ink)]" /><h2 className="text-lg font-semibold">کلاس به پایان رسید</h2><p className="mt-1 text-sm text-[var(--ink-2)]">از حضور شما سپاسگزاریم.</p><button onClick={onLeave} className="mt-5 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium">خروج</button></div></div>;
   }
 
-  const tabs = [["chat", "چت", MessageSquare], ["files", "فایل‌ها", FolderOpen], ...(isStaff ? [["people", "افراد", Users]] : [])];
+  const tabs = [["chat", "چت", MessageSquare], ...(isStaff ? [["people", "افراد", Users]] : []), ["files", "فایل‌ها", FolderOpen]];
   const quality = stats?.reconnecting ? "poor" : stats?.connectionQuality;
   const qualityNode = (
     <span className="relative hidden sm:block">

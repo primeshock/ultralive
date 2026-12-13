@@ -85,7 +85,26 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
               </span>
             )
           )}
-          {data.presenter && <Crown className="size-3.5 text-amber-300" title="ارائه‌دهنده" />}
+          {data.presenter && (
+            isStaff && !data.isStaff ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => act({ action: "presenter", value: false })}
+                title="کلیک برای لغو نقش ارائه‌دهنده"
+                aria-label="لغو نقش ارائه‌دهنده"
+                className="group flex items-center gap-1 rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-rose-500/25 hover:text-rose-100 disabled:opacity-40"
+              >
+                <Crown className="size-3 text-amber-300 group-hover:text-rose-200" />
+                <span>ارائه‌دهنده</span>
+                <X className="size-2.5 opacity-75 group-hover:opacity-100" />
+              </button>
+            ) : (
+              <span className="flex items-center gap-0.5 rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200" title="ارائه‌دهنده">
+                <Crown className="size-3 text-amber-300" />
+              </span>
+            )
+          )}
           {data.boardWriter && !data.presenter && <PenTool className="size-3 text-sky-300" title="اجازهٔ نوشتن روی تخته" />}
           {data.canPublish && !data.isStaff && !data.presenter && <Mic className="size-3 text-emerald-300" />}
           {isStaff && <Quality value={data.quality} />}
@@ -98,62 +117,64 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
       </div>
 
       {menuOpen && isStaff && (
-        <div className="mt-2 space-y-2 rounded-lg border border-[var(--line-strong)] bg-[var(--ground)] p-2.5 text-[11px] text-[var(--ink)]">
-          <div className="flex items-center justify-between border-b border-[var(--line)] pb-1.5">
-            <span className="font-semibold">مشخصات اتصال</span>
+        <div className="mt-1.5 space-y-1.5 rounded-xl border border-[var(--line-strong)] bg-[var(--ground)] p-2 text-[11px] text-[var(--ink)]">
+          <div className="flex items-center justify-between border-b border-[var(--line)] pb-1">
+            <span className="font-semibold text-[var(--ink-2)]">مشخصات اتصال</span>
             <button type="button" onClick={() => setMenuOpen(false)} className="text-[var(--ink-3)] hover:text-white"><X className="size-3.5" /></button>
           </div>
-          <div className="space-y-1 text-[var(--ink-2)]">
-            <div className="flex items-center justify-between gap-2">
-              <span>نوع کاربر:</span>
-              <span className="font-medium text-white">{data.isStaff ? "مدیر" : data.isGuest ? "مهمان" : "کاربر عضو"}</span>
+          <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-[var(--ink-2)]">
+            <div className="flex items-center justify-between gap-1 rounded-md bg-[var(--s1)] px-1.5 py-1">
+              <span className="text-[var(--ink-3)]">نوع:</span>
+              <span className="font-medium text-white">{data.isStaff ? "مدیر" : data.isGuest ? "مهمان" : "عضو"}</span>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span>آی‌پی اتصال:</span>
-              <span className="flex items-center gap-1 font-mono text-white" dir="ltr">
-                {data.ip || "نامشخص"}
-                {data.ip && <button type="button" onClick={copyIp} className="text-[var(--accent-ink)] hover:underline" title="کپی آی‌پی">{copiedIp ? "✓" : <Copy className="size-3" />}</button>}
+            <div className="flex items-center justify-between gap-1 rounded-md bg-[var(--s1)] px-1.5 py-1">
+              <span className="text-[var(--ink-3)]">آی‌پی:</span>
+              <span className="flex items-center gap-1 font-mono text-[10px] text-white" dir="ltr">
+                {data.ip || "—"}
+                {data.ip && <button type="button" onClick={copyIp} className="text-[var(--accent-ink)]" title="کپی آی‌پی">{copiedIp ? "✓" : <Copy className="size-2.5" />}</button>}
               </span>
             </div>
             {data.phone && (
-              <div className="flex items-center justify-between gap-2">
-                <span>شماره موبایل:</span>
-                <span className="font-mono text-white" dir="ltr">{data.phone}</span>
+              <div className="flex items-center justify-between gap-1 rounded-md bg-[var(--s1)] px-1.5 py-1">
+                <span className="text-[var(--ink-3)]">موبایل:</span>
+                <span className="font-mono text-[10px] text-white" dir="ltr">{data.phone}</span>
               </div>
             )}
             {data.username && (
-              <div className="flex items-center justify-between gap-2">
-                <span>شناسه:</span>
-                <span className="font-mono text-white" dir="ltr">{data.username}</span>
+              <div className="flex items-center justify-between gap-1 rounded-md bg-[var(--s1)] px-1.5 py-1">
+                <span className="text-[var(--ink-3)]">شناسه:</span>
+                <span className="truncate font-mono text-[10px] text-white" dir="ltr">{data.username}</span>
               </div>
             )}
             {data.joinedAt > 0 && (
-              <div className="flex items-center justify-between gap-2">
-                <span>زمان ورود:</span>
-                <span className="text-white">{new Date(data.joinedAt).toLocaleTimeString("fa-IR")}</span>
+              <div className="flex items-center justify-between gap-1 rounded-md bg-[var(--s1)] px-1.5 py-1">
+                <span className="text-[var(--ink-3)]">ورود:</span>
+                <span className="text-[10px] text-white">{new Date(data.joinedAt).toLocaleTimeString("fa-IR")}</span>
               </div>
             )}
           </div>
           {!data.isStaff && (
-            <div className="space-y-1.5 border-t border-[var(--line)] pt-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => act({ action: "presenter", value: !data.presenter })}
-                className={`flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition disabled:opacity-40 ${data.presenter ? "bg-amber-400 text-slate-950 hover:bg-amber-300" : "bg-amber-400/15 text-amber-200 hover:bg-amber-400/25"}`}
-              >
-                <Crown className="size-3.5" />
-                {data.presenter ? "لغو نقش ارائه‌دهنده" : "ارتقا به ارائه‌دهنده (دسترسی کامل)"}
-              </button>
+            <div className="space-y-1 border-t border-[var(--line)] pt-1.5">
               {renaming ? (
-                <form onSubmit={saveRename} className="flex gap-1.5">
-                  <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} maxLength={40} placeholder="نام جدید" className="h-8 min-w-0 flex-1 rounded-xl bg-[var(--s2)] px-2.5 text-xs text-white outline-none" />
-                  <button disabled={busy || nameDraft.trim().length < 2} className="rounded-xl bg-[var(--accent)] px-3 text-xs font-medium text-white">ذخیره</button>
+                <form onSubmit={saveRename} className="flex gap-1">
+                  <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} maxLength={40} placeholder="نام جدید" className="h-7 min-w-0 flex-1 rounded-lg bg-[var(--s2)] px-2 text-xs text-white outline-none" />
+                  <button disabled={busy || nameDraft.trim().length < 2} className="rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-white">ذخیره</button>
                 </form>
               ) : (
-                <button type="button" onClick={() => { setNameDraft(data.name || ""); setRenaming(true); }} className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--s2)] py-2 text-xs text-white transition hover:bg-[var(--s3)]">
-                  <Pencil className="size-3.5" />تغییر نام نمایشی
-                </button>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => act({ action: "presenter", value: !data.presenter })}
+                    className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${data.presenter ? "bg-amber-400 text-slate-950 hover:bg-amber-300" : "bg-amber-400/15 text-amber-200 hover:bg-amber-400/25"}`}
+                  >
+                    <Crown className="size-3" />
+                    {data.presenter ? "لغو ارائه‌دهنده" : "ارائه‌دهنده"}
+                  </button>
+                  <button type="button" onClick={() => { setNameDraft(data.name || ""); setRenaming(true); }} className="flex items-center justify-center gap-1 rounded-lg bg-[var(--s2)] py-1.5 text-[11px] text-white transition hover:bg-[var(--s3)]">
+                    <Pencil className="size-3" />تغییر نام
+                  </button>
+                </div>
               )}
             </div>
           )}

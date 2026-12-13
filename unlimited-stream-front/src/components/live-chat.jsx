@@ -199,16 +199,26 @@ export function LiveChat({ channel, initialEnabled = true, compact = false, head
                       >
                         <MoreVertical className="size-4" />
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="room-float min-w-32 space-y-1 rounded-2xl p-1.5 text-center supports-[backdrop-filter]:bg-[var(--s2)]">
+                      <DropdownMenuContent align="end" className="room-float min-w-36 space-y-1.5 rounded-2xl p-1.5 text-center supports-[backdrop-filter]:bg-[var(--s2)]">
                         {["mute", "ban"].map((type) => {
                           const active = moderation.restrictionFor(m.externalUserId, type);
-                          const label = type === "ban" ? "بن" : "سکوت";
-                          return <div key={type} className="rounded-lg border border-[var(--line)] bg-[var(--s1)] p-0.5">
-                            <DropdownMenuItem disabled={moderation.busy || !moderation.ready} className="justify-center text-xs text-white" onClick={() => handleModeration(m, type, "permanent")}>
-                              {active ? (type === "ban" ? "رفع بن (Unban)" : "رفع سکوت (Unmute)") : label}
-                            </DropdownMenuItem>
-                            {!active && <DropdownMenuItem disabled={moderation.busy || !moderation.ready} className="justify-center text-xs text-white" onClick={() => handleModeration(m, type, "timed")}>{label} ۱۰ دقیقه</DropdownMenuItem>}
-                          </div>;
+                          const isBan = type === "ban";
+                          const label = isBan ? "بن" : "سکوت";
+                          const itemCls = isBan
+                            ? "justify-center rounded-md py-1.5 text-xs text-rose-200 transition hover:bg-rose-500/25 hover:text-rose-100 focus:bg-rose-500/25 focus:text-rose-100 data-[highlighted]:bg-rose-500/25 data-[highlighted]:text-rose-100"
+                            : "justify-center rounded-md py-1.5 text-xs text-white transition hover:bg-[var(--accent-soft)] hover:text-white focus:bg-[var(--accent-soft)] data-[highlighted]:bg-[var(--accent-soft)]";
+                          return (
+                            <div key={type} className={`divide-y divide-[var(--line)] overflow-hidden rounded-xl border ${isBan ? "border-rose-500/25 bg-rose-500/[0.06]" : "border-[var(--line)] bg-[var(--s1)]"}`}>
+                              <DropdownMenuItem disabled={moderation.busy || !moderation.ready} className={itemCls} onClick={() => handleModeration(m, type, "permanent")}>
+                                {active ? (isBan ? "رفع بن (Unban)" : "رفع سکوت (Unmute)") : label}
+                              </DropdownMenuItem>
+                              {!active && (
+                                <DropdownMenuItem disabled={moderation.busy || !moderation.ready} className={itemCls} onClick={() => handleModeration(m, type, "timed")}>
+                                  {label} ۱۰ دقیقه
+                                </DropdownMenuItem>
+                              )}
+                            </div>
+                          );
                         })}
                       </DropdownMenuContent>
                     </DropdownMenu>

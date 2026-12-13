@@ -10,6 +10,8 @@ const { COOKIE_NAME, verifyToken } = require('../utils/jwt');
 const User = require('../models/User');
 const ClassFile = require('../models/ClassFile');
 const ClassBoard = require('../models/ClassBoard');
+const { Poll } = require('../models/Poll');
+const { clearChat } = require('../services/chat');
 const Class = require('../models/Class');
 const LiveSession = require('../models/LiveSession');
 const { canAccessClass } = require('../utils/classAccess');
@@ -237,9 +239,27 @@ async function finishClass(channel, target) {
   await broadcast(channel, { type: 'ended' });
   await roomService().deleteRoom(roomName(channel)).catch(() => {});
   try {
+    // Full session reset: clear chat, whiteboard/PDF strokes, active polls, stage, and transient grants
+    await clearChat(channel).catch(() => {});
+    await ClassBoard.deleteMany({ channel }).catch(() => {});
+    await Poll.updateMany({ channel, status: 'open' }, { status: 'closed', endedAt: new Date() }).catch(() => {});
     const classDoc = await Class.findOne({ slug: channel });
-    if (classDoc) await LiveSession.updateMany({ classId: classDoc._id, status: 'live' }, { status: 'ended', endedAt: new Date() });
-    if (target?.isLive) { target.isLive = false; await target.save(); }
+    if (classDoc) {
+      await LiveSession.updateMany({ classId: classDoc._id, status: 'live' }, { status: 'ended', endedAt: new Date() });
+      const permanentPresenters = (classDoc.presenterUserIds || []).map((id) => `student:user-${id}`);
+      classDoc.settings = {
+        ...(classDoc.settings || {}),
+        stage: { content: null, boardOpen: false, page: 1, boardPage: 1 },
+        boardWriters: [],
+        presenters: permanentPresenters,
+      };
+      classDoc.markModified('settings');
+      classDoc.isLive = false;
+      await classDoc.save();
+    } else if (target?.isLive) {
+      target.isLive = false;
+      await target.save();
+    }
   } catch (err) { console.warn('[meeting] end bookkeeping failed:', err.message); }
 }
 

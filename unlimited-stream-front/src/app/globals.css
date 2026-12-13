@@ -278,6 +278,29 @@ option {
   background-color: var(--background);
 }
 
+@keyframes reaction-bubble-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.65);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.06);
+  }
+  70% {
+    opacity: 0.95;
+    transform: translateY(-76px) translateX(-6px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-128px) translateX(6px) scale(0.88);
+  }
+}
+
+.reaction-bubble-anim {
+  animation: reaction-bubble-rise 3.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--muted-foreground);
