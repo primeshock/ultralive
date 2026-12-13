@@ -427,8 +427,7 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
     const names = await currentSources(room, identity);
     for (const n of (source === 'screen' ? ['screen', 'screen_audio'] : [source])) { if (action === 'grant') names.add(n); else names.delete(n); }
     await setSources(room, identity, names);
-    // the student gets a prompt and the source opens as soon as they accept
-    if (action === 'grant') await broadcast(req.channel, { type: 'request', kind: REQUEST_KIND[source] }, [identity]);
+    // Grant silently unlocks the button in the participant's bottom toolbar without showing an intrusive popup.
   } else if (action === 'presenter') {
     const on = Boolean(req.body.value);
     const list = new Set(req.target.settings?.presenters || []);

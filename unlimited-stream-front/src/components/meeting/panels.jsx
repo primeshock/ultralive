@@ -23,6 +23,16 @@ function Tag({ children, tone = "slate" }) {
   return <span className={`rounded px-1.5 py-px text-[11px] leading-4 ${tones[tone]}`}>{children}</span>;
 }
 
+function SpeakingBars() {
+  return (
+    <span className="inline-flex h-3 items-end gap-[2px] px-0.5" title="در حال صحبت" aria-label="در حال صحبت">
+      <span className="speak-bar h-full w-[2px] rounded-full bg-emerald-400" style={{ animationDelay: "0ms" }} />
+      <span className="speak-bar h-full w-[2px] rounded-full bg-emerald-300" style={{ animationDelay: "180ms" }} />
+      <span className="speak-bar h-full w-[2px] rounded-full bg-emerald-400" style={{ animationDelay: "360ms" }} />
+    </span>
+  );
+}
+
 const mini = "grid size-6 place-items-center rounded-md bg-[var(--s2)] text-[var(--ink-2)] transition hover:bg-[var(--s3)] disabled:opacity-40";
 
 // Compact participant row; host controls & 3-dot info menu (IP, guest phone, rename) only appear for staff.
@@ -57,10 +67,13 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
 
   const controls = isStaff && !data.isStaff && !data.isLocal;
   return (
-    <div className={`relative rounded-lg border px-2 py-1.5 ${data.handRaised ? "border-amber-300/40 bg-amber-400/10" : "border-[var(--line)] bg-[var(--s1)]"}`}>
+    <div className={`relative rounded-lg border px-2 py-1.5 transition-colors ${data.isSpeaking ? "border-emerald-400/50 bg-emerald-500/[0.08]" : data.handRaised ? "border-amber-300/40 bg-amber-400/10" : "border-[var(--line)] bg-[var(--s1)]"}`}>
       <div className="flex items-center gap-2">
-        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--s3)] text-[11px] font-semibold text-white">{initials(data.name)}</span>
-        <p className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">{data.name || data.identity}</p>
+        <span className={`grid size-6 shrink-0 place-items-center rounded-full bg-[var(--s3)] text-[11px] font-semibold text-white transition ${data.isSpeaking ? "ring-2 ring-emerald-400/85" : ""}`}>{initials(data.name)}</span>
+        <p className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs font-medium text-[var(--ink)]">
+          <span className="truncate">{data.name || data.identity}</span>
+          {data.isSpeaking && <SpeakingBars />}
+        </p>
         <span className="flex shrink-0 items-center gap-1">
           {data.isStaff && <Tag tone="sky">مدیر</Tag>}
           {!data.isStaff && data.isGuest && isStaff && <Tag tone="slate">مهمان</Tag>}

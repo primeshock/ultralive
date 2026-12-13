@@ -301,6 +301,16 @@ option {
   animation: reaction-bubble-rise 3.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes speak-bar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+.speak-bar {
+  transform-origin: bottom;
+  animation: speak-bar 0.7s ease-in-out infinite;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--muted-foreground);

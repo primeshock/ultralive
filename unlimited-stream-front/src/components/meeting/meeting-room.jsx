@@ -331,7 +331,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const rows = participants.map((p) => {
     const meta = serverMeta[p.identity] || {};
     return {
-      identity: p.identity, name: p.name, isLocal: p.isLocal, isStaff: p.identity.startsWith("staff:"), quality: p.connectionQuality,
+      identity: p.identity, name: p.name, isLocal: p.isLocal, isStaff: p.identity.startsWith("staff:"), isSpeaking: Boolean(p.isSpeaking), quality: p.connectionQuality,
       isGuest: Boolean(meta.isGuest), ip: meta.ip || "", phone: meta.phone || "", username: meta.username || "", joinedAt: meta.joinedAt || 0,
       handRaised: p.attributes?.hand === "1", handAt: Number(p.attributes?.handAt || meta.handAt || 0), canPublish: Boolean(p.permissions?.canPublish), presenter: presenters.includes(p.identity), boardWriter: boardWriters.includes(p.identity),
       sources: p.permissions?.canPublish ? (p.permissions.canPublishSources?.length ? p.permissions.canPublishSources : [1, 2, 3]).map((n) => ({ 1: "camera", 2: "microphone", 3: "screen" }[n])).filter(Boolean) : [],
@@ -370,11 +370,6 @@ function MeetingView({ channel, guest, access, title, organization, organization
           { audio: true, contentHint: "detail", resolution: { width: 1920, height: 1080, frameRate: 15 }, selfBrowserSurface: "exclude", surfaceSwitching: "include" },
           { degradationPreference: "maintain-resolution", screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }, simulcast: false });
       }
-      // students lose a single-granted source when they close it; presenters, staff, and global-mic users keep theirs
-      const turnedOff = (kind === "mic" && micOn) || (kind === "cam" && camOn) || (kind === "screen" && screenOn);
-      if (turnedOff && !canControl && !(name === "microphone" && settings.allowAllMicrophones)) {
-        api.meetingRelease(channel, name).catch(() => {});
-      }
     } catch (err) {
       const busy = ["NotReadableError", "TrackStartError"].includes(err?.name);
       flash(err?.name === "NotAllowedError" ? "مرورگر اجازهٔ دسترسی را نداد (اجازهٔ سایت را در تنظیمات مرورگر فعال کنید)."
@@ -382,19 +377,6 @@ function MeetingView({ channel, guest, access, title, organization, organization
         : "فعال‌سازی انجام نشد.");
     }
   }
-  // closing a screen share with the browser's own "Stop sharing" button also releases it
-  useEffect(() => {
-    if (!room || canControl) return undefined;
-    const names = { screen_share: "screen", screen_share_audio: "screen", microphone: "microphone", camera: "camera" };
-    const onUnpublished = (pub) => {
-      const n = names[pub.source];
-      if (!n) return;
-      if (n === "microphone" && settings.allowAllMicrophones) return;
-      api.meetingRelease(channel, n).catch(() => {});
-    };
-    room.on("localTrackUnpublished", onUnpublished);
-    return () => room.off("localTrackUnpublished", onUnpublished);
-  }, [room, canControl, channel, settings.allowAllMicrophones]);
   const toggleHand = () => local?.setAttributes(handRaised ? { hand: "0", handAt: "0" } : { hand: "1", handAt: String(Date.now()) }).catch(() => {});
   const sendReaction = useCallback((emoji) => {
     const name = localRef.current?.name || "";
