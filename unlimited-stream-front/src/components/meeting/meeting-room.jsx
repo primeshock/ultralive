@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Mic, MicOff, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Clock, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, ArrowLeftRight, ChevronDown, Timer, LogOut } from "lucide-react";
 import { LiveChat } from "@/components/live-chat";
 import { PollWidget } from "@/components/poll-widget";
-import { api } from "@/lib/api";
+import { api, API_URL } from "@/lib/api";
 import { useClassRoom } from "./use-room";
 import { AudioSink, ParticipantTile, VideoSurface, trackOf } from "./tiles";
 import { ContentViewer } from "./content-viewer";
@@ -19,6 +19,7 @@ import { PanelBoundary } from "./boundary";
 import { ClassPoll } from "./class-poll";
 import { ChatMenu } from "./chat-menu";
 import { RoomHeader, EndCountdown } from "./room-header";
+import { DeviceTestModal } from "./device-test-modal";
 
 function ToolButton({ icon: Icon, label, onClick, active, danger, showLabel }) {
   const tone = danger ? "bg-rose-500/90 text-white hover:bg-rose-400" : active ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]" : "glass-btn text-white";
@@ -42,8 +43,10 @@ export function MeetingRoom(props) {
   return <PanelBoundary><MeetingView {...props} session={session} bus={bus} /></PanelBoundary>;
 }
 
-function MeetingView({ channel, guest, access, title, organization, appearance, appearanceStyle, mode, onModeChange, isStaff, chatEnabled, chatMode: initialChatMode, initialSettings, onLeave, session, bus }) {
-  const [settings, setSettings] = useState({ showParticipantsToStudents: initialSettings?.showParticipantsToStudents !== false, studentsMayRaiseHand: initialSettings?.studentsMayRaiseHand !== false });
+function MeetingView({ channel, guest, access, title, organization, organizationLogo, appearance, appearanceStyle, mode, studioAllowed: initialStudioAllowed = false, maxConcurrentWebcams: initialMaxWebcams = 4, onModeChange, isStaff, chatEnabled, chatMode: initialChatMode, initialSettings, onLeave, session, bus }) {
+  const [settings, setSettings] = useState({ showParticipantsToStudents: initialSettings?.showParticipantsToStudents !== false, studentsMayRaiseHand: initialSettings?.studentsMayRaiseHand !== false, allowAllMicrophones: Boolean(initialSettings?.allowAllMicrophones) });
+  const [studioAllowed, setStudioAllowed] = useState(Boolean(initialStudioAllowed));
+  const [maxWebcams, setMaxWebcams] = useState(initialMaxWebcams || 4);
   const [stage, setStage] = useState(EMPTY_STAGE);
   const [files, setFiles] = useState([]);
   const [tab, setTab] = useState("chat");
@@ -57,6 +60,9 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
   const [rec, setRec] = useState({ state: "idle", acc: 0, since: 0 }); // idle | recording | paused
   const [recordings, setRecordings] = useState([]);
   const [presenters, setPresenters] = useState([]);
+  const [boardWriters, setBoardWriters] = useState([]);
+  const [reactions, setReactions] = useState([]);
+  const [deviceTestOpen, setDeviceTestOpen] = useState(false);
   const [chatOn, setChatOn] = useState(chatEnabled !== false);
   const [chatMode, setChatMode] = useState(initialChatMode || "public");
   const [pollOpen, setPollOpen] = useState(false);
@@ -65,21 +71,26 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
   const [remoteViews, setRemoteViews] = useState({});
   const [pollTick, setPollTick] = useState(0);
   const [identity, setIdentity] = useState(null);
+  const [serverMeta, setServerMeta] = useState({});
   const [ink, setInk] = useState({ tool: "pen", color: "#ef4444", width: 3 });
   const inkActions = useRef({ last: null, map: {} });
   const store = useMemo(() => createBoardStore(), []);
   const localRef = useRef(null);
   const roomRef = useRef(null);
+  const reactionSeq = useRef(0);
 
   const flash = useCallback((text, ms = 4000) => { setNotice(text); setTimeout(() => setNotice(null), ms); }, []);
   const applyState = useCallback((state) => {
-    setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand }));
+    setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand, allowAllMicrophones: Boolean(state.settings.allowAllMicrophones), roomLocked: Boolean(state.settings.roomLocked) }));
+    if (typeof state.studioAllowed === "boolean") setStudioAllowed(state.studioAllowed);
+    if (typeof state.maxConcurrentWebcams === "number") setMaxWebcams(state.maxConcurrentWebcams);
     setStage({ ...EMPTY_STAGE, ...state.settings.stage });
     setBoardMax((m) => Math.max(m, state.settings.stage?.boardPage || 1));
     setFiles(state.files || []);
     setEndsAt(state.endsAt || null);
     setRec(state.recording ? { state: "recording", acc: 0, since: state.recordingSince ? Date.parse(state.recordingSince) : Date.now() } : { state: "idle", acc: 0, since: 0 });
     setPresenters(state.presenters || []);
+    setBoardWriters(state.boardWriters || []);
     setIdentity(state.identity || null);
   }, []);
   const refresh = useCallback(() => api.meetingState(channel).then(applyState).catch(() => {}), [channel, applyState]);
@@ -93,6 +104,12 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
     else if (message.type === "request") setRequest(message.kind);
     else if (message.type === "lower-hand") localRef.current?.setAttributes({ hand: "0" }).catch(() => {});
     else if (message.type === "presenters") setPresenters(message.list || []);
+    else if (message.type === "board-writers") setBoardWriters(message.list || []);
+    else if (message.type === "reaction" && message.emoji) {
+      const id = `${Date.now()}-${Math.random()}`;
+      setReactions((cur) => [...cur.slice(-12), { id, emoji: message.emoji, name: message.name || "" }]);
+      setTimeout(() => setReactions((cur) => cur.filter((r) => r.id !== id)), 3500);
+    }
     else if (message.type === "poll") { setPollTick((t) => t + 1); if (!isStaff) { setTab("chat"); setSide((cur) => (cur === "hidden" ? "auto" : cur)); } }
     else if (message.type === "files") refresh();
     else if (message.type === "ending") setEndsAt(message.endsAt || null);
@@ -140,6 +157,7 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
 
   const participants = room ? [room.localParticipant, ...room.remoteParticipants.values()].filter((p) => !p.identity.startsWith("ingress:") && !p.identity.startsWith("monitor:")) : [];
   const canControl = isStaff || (identity !== null && presenters.includes(identity));
+  const canDrawBoard = canControl || (identity !== null && boardWriters.includes(identity));
   const perm = local?.permissions;
   const grantedNums = perm?.canPublishSources || [];
   const canUse = (name) => canControl || Boolean(perm?.canPublish && (grantedNums.length === 0 || grantedNums.includes({ camera: 1, microphone: 2, screen: 3 }[name])));
@@ -160,7 +178,7 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
     panels.push({
       id: "content", title: stage.content.name, onClose: canControl ? () => updateStage({ fileId: null }) : undefined, closeLabel: "بستن سند",
       node: isPdf ? (
-        <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} canDraw={canControl} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
+        <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} canDraw={canDrawBoard} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
           pager={{ page: stage.page, total: pdfDoc?.numPages || stage.page, canChange: canControl, canAdd: false, set: (n) => { const total = pdfDoc?.numPages || n; setStage((s) => ({ ...s, page: Math.min(Math.max(1, n), total) })); api.meetingStage(channel, { page: Math.min(Math.max(1, n), total) }).catch(() => {}); } }} />
       ) : <ContentViewer content={stage.content} />,
     });
@@ -168,21 +186,37 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
   if (stage.boardOpen) {
     panels.push({
       id: "board", title: "تخته", onClose: canControl ? () => updateStage({ boardOpen: false }) : undefined, closeLabel: "بستن تخته", node: (
-        <AnnotatedSurface store={store} channel={channel} boardKey={`board:${stage.boardPage}`} pdf={null} canDraw={canControl} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
+        <AnnotatedSurface store={store} channel={channel} boardKey={`board:${stage.boardPage}`} pdf={null} canDraw={canDrawBoard} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
           pager={{ page: stage.boardPage, total: boardMax, canChange: canControl, canAdd: true, set: (n) => { const next = Math.max(1, Math.min(n, 200)); setBoardMax((m) => Math.max(m, next)); setStage((s) => ({ ...s, boardPage: next })); api.meetingStage(channel, { boardPage: next }).catch(() => {}); } }} />
       ),
     });
   }
   if (camMax && withCamera.length > 0) panels.unshift({ id: "cameras", title: `دوربین‌ها (${withCamera.length})`, node: <div className="absolute inset-0 overflow-y-auto p-2"><div className={`grid gap-2 ${withCamera.length === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"}`}>{withCamera.map((p) => <ParticipantTile key={p.identity} zoom participant={p} />)}</div></div>, onClose: () => setCamMax(false), closeLabel: "برگرداندن به کنار" });
   const presenting = panels.some((p) => p.id !== "cameras");
-  const drawable = canControl && (stage.boardOpen || Boolean(stage.content && stage.content.mime === "application/pdf"));
+  const drawable = canDrawBoard && (stage.boardOpen || Boolean(stage.content && stage.content.mime === "application/pdf"));
 
 
-  const rows = participants.map((p) => ({
-    identity: p.identity, name: p.name, isLocal: p.isLocal, isStaff: p.identity.startsWith("staff:"), quality: p.connectionQuality,
-    handRaised: p.attributes?.hand === "1", canPublish: Boolean(p.permissions?.canPublish), presenter: presenters.includes(p.identity),
-    sources: p.permissions?.canPublish ? (p.permissions.canPublishSources?.length ? p.permissions.canPublishSources : [1, 2, 3]).map((n) => ({ 1: "camera", 2: "microphone", 3: "screen" }[n])).filter(Boolean) : [],
-  }));
+  useEffect(() => {
+    if (!isStaff || tab !== "people") return undefined;
+    let alive = true;
+    const loadMeta = () => api.meetingParticipants(channel).then((list) => {
+      if (!alive || !Array.isArray(list)) return;
+      setServerMeta(Object.fromEntries(list.map((item) => [item.identity, item])));
+    }).catch(() => {});
+    loadMeta();
+    const id = setInterval(loadMeta, 5000);
+    return () => { alive = false; clearInterval(id); };
+  }, [isStaff, tab, channel]);
+
+  const rows = participants.map((p) => {
+    const meta = serverMeta[p.identity] || {};
+    return {
+      identity: p.identity, name: p.name, isLocal: p.isLocal, isStaff: p.identity.startsWith("staff:"), quality: p.connectionQuality,
+      isGuest: Boolean(meta.isGuest), ip: meta.ip || "", phone: meta.phone || "", username: meta.username || "", joinedAt: meta.joinedAt || 0,
+      handRaised: p.attributes?.hand === "1", handAt: Number(p.attributes?.handAt || meta.handAt || 0), canPublish: Boolean(p.permissions?.canPublish), presenter: presenters.includes(p.identity), boardWriter: boardWriters.includes(p.identity),
+      sources: p.permissions?.canPublish ? (p.permissions.canPublishSources?.length ? p.permissions.canPublishSources : [1, 2, 3]).map((n) => ({ 1: "camera", 2: "microphone", 3: "screen" }[n])).filter(Boolean) : [],
+    };
+  });
 
   async function toggle(kind) {
     if (!local) return;
@@ -204,25 +238,23 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
         // busy, and re-requesting it then fails ("in use by another app").
         const release = async (source) => { const pub = local.getTrackPublication(source); if (pub?.track) await local.unpublishTrack(pub.track, true); };
         const turningOn = kind === "mic" ? !micOn : !camOn;
-        if (!turningOn) await release(src);
-        else {
-          const nothingOpen = !local.getTrackPublication("microphone") && !local.getTrackPublication("camera");
-          if (nothingOpen && canUse("microphone") && canUse("camera")) {
-            // phones fail when audio and video are requested one after the other: ask for both in ONE request,
-            // then keep only what was asked for
-            await acquire(() => local.enableCameraAndMicrophone());
-            await release(other);
-          } else if (kind === "mic") await acquire(() => local.setMicrophoneEnabled(true));
-          else await acquire(() => local.setCameraEnabled(true));
+        if (kind === "cam" && turningOn && withCamera.length >= maxWebcams) {
+          flash(`سقف وبکم‌های همزمان این سازمان (${maxWebcams} وبکم) تکمیل شده است.`);
+          return;
         }
+        if (!turningOn) await release(src);
+        else if (kind === "mic") await acquire(() => local.setMicrophoneEnabled(true));
+        else await acquire(() => local.setCameraEnabled(true));
       } else {
         await local.setScreenShareEnabled(!screenOn,
           { audio: true, contentHint: "detail", resolution: { width: 1920, height: 1080, frameRate: 15 }, selfBrowserSurface: "exclude", surfaceSwitching: "include" },
           { degradationPreference: "maintain-resolution", screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }, simulcast: false });
       }
-      // students lose the source again when they close it; the host has to grant it anew
+      // students lose a single-granted source when they close it; presenters, staff, and global-mic users keep theirs
       const turnedOff = (kind === "mic" && micOn) || (kind === "cam" && camOn) || (kind === "screen" && screenOn);
-      if (turnedOff && !canControl) api.meetingRelease(channel, name).catch(() => {});
+      if (turnedOff && !canControl && !(name === "microphone" && settings.allowAllMicrophones)) {
+        api.meetingRelease(channel, name).catch(() => {});
+      }
     } catch (err) {
       const busy = ["NotReadableError", "TrackStartError"].includes(err?.name);
       flash(err?.name === "NotAllowedError" ? "مرورگر اجازهٔ دسترسی را نداد (اجازهٔ سایت را در تنظیمات مرورگر فعال کنید)."
@@ -234,11 +266,24 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
   useEffect(() => {
     if (!room || canControl) return undefined;
     const names = { screen_share: "screen", screen_share_audio: "screen", microphone: "microphone", camera: "camera" };
-    const onUnpublished = (pub) => { const n = names[pub.source]; if (n) api.meetingRelease(channel, n).catch(() => {}); };
+    const onUnpublished = (pub) => {
+      const n = names[pub.source];
+      if (!n) return;
+      if (n === "microphone" && settings.allowAllMicrophones) return;
+      api.meetingRelease(channel, n).catch(() => {});
+    };
     room.on("localTrackUnpublished", onUnpublished);
     return () => room.off("localTrackUnpublished", onUnpublished);
-  }, [room, canControl, channel]);
-  const toggleHand = () => local?.setAttributes({ hand: handRaised ? "0" : "1" }).catch(() => {});
+  }, [room, canControl, channel, settings.allowAllMicrophones]);
+  const toggleHand = () => local?.setAttributes(handRaised ? { hand: "0", handAt: "0" } : { hand: "1", handAt: String(Date.now()) }).catch(() => {});
+  const sendReaction = useCallback((emoji) => {
+    const name = localRef.current?.name || "";
+    publish({ type: "reaction", emoji, name });
+    reactionSeq.current += 1;
+    const id = `local-${reactionSeq.current}`;
+    setReactions((cur) => [...cur.slice(-12), { id, emoji, name }]);
+    setTimeout(() => setReactions((cur) => cur.filter((r) => r.id !== id)), 3500);
+  }, [publish]);
   async function answerRequest() { const kind = request; setRequest(null); await toggle(kind === "microphone" ? "mic" : kind === "camera" ? "cam" : "screen"); }
 
   async function recAction(action) {
@@ -264,7 +309,7 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
   const updateSettings = (patch) => { setSettings((c) => ({ ...c, ...patch })); api.meetingSettings(channel, patch).catch(() => {}); };
 
   if (state === "failed") {
-    return <div className="grid h-full place-items-center p-8 text-center text-white"><div><WifiOff className="mx-auto mb-3 size-8 text-rose-300" /><p className="font-medium">اتصال به کلاس برقرار نشد</p><p className="mt-1 text-sm text-[var(--ink-3)]">{error}</p><div className="mt-4 flex flex-wrap items-center justify-center gap-3"><button onClick={() => window.location.reload()} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm">تلاش دوباره</button>{isStaff && <ModeSwitch channel={channel} mode={mode} onChange={onModeChange} />}</div></div></div>;
+    return <div className="grid h-full place-items-center p-8 text-center text-white"><div><WifiOff className="mx-auto mb-3 size-8 text-rose-300" /><p className="font-medium">اتصال به کلاس برقرار نشد</p><p className="mt-1 text-sm text-[var(--ink-3)]">{error}</p><div className="mt-4 flex flex-wrap items-center justify-center gap-3"><button onClick={() => window.location.reload()} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm">تلاش دوباره</button>{isStaff && <ModeSwitch channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onModeChange} />}</div></div></div>;
   }
   if (ended) {
     return <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center text-center text-white"><div><PhoneOff className="mx-auto mb-4 size-10 text-[var(--accent-ink)]" /><h2 className="text-lg font-semibold">کلاس به پایان رسید</h2><p className="mt-1 text-sm text-[var(--ink-2)]">از حضور شما سپاسگزاریم.</p><button onClick={onLeave} className="mt-5 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium">خروج</button></div></div>;
@@ -277,8 +322,8 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
 
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
-      <RoomHeader guest={guest} title={title} organization={organization} endsAt={endsAt} quality={local?.connectionQuality} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
-        {isStaff && <HeaderActions channel={channel} settings={settings} mode={mode} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
+      <RoomHeader guest={guest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} quality={local?.connectionQuality} onDeviceTest={() => setDeviceTestOpen(true)} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
+        {isStaff && <HeaderActions channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
       </RoomHeader>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pb-24 md:flex-row md:overflow-hidden md:pb-2">
@@ -312,14 +357,13 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
             <div className="min-h-0 flex-1 overflow-y-auto"><PanelBoundary key={tab}>
               {tab === "chat" && (
                 <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
-                  
+                  <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
                   <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
-                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null}
-                    footerSlot={isStaff ? null : <ClassPoll variant="dock" channel={channel} isStaff={false} tick={pollTick} />} /></div>
+                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null} /></div>
                 </div>
               )}
               {tab === "files" && <FilesPanel channel={channel} files={files} sharedId={stage.content?.id} isStaff={canControl} onChanged={refresh} onShare={(fileId) => updateStage({ fileId })} recordings={recordings} />}
-              {tab === "people" && <ParticipantsPanel channel={channel} rows={rows} isStaff={isStaff} hiddenForStudents={hidePeople} onChanged={() => {}} />}
+              {tab === "people" && <ParticipantsPanel channel={channel} rows={rows} isStaff={isStaff} hiddenForStudents={hidePeople} onChanged={() => {}} onMuteAll={() => flash("میکروفون همه بی‌صدا شد.")} />}
             </PanelBoundary></div>
           </aside>
           </div>
@@ -339,6 +383,11 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
             {canUse("camera") && <ToolButton icon={camOn ? Video : VideoOff} label={camOn ? "بستن دوربین" : "دوربین"} active={camOn} onClick={() => toggle("cam")} />}
             {canUse("screen") && <ToolButton icon={screenOn ? MonitorOff : MonitorUp} label={screenOn ? "توقف اشتراک" : "اشتراک صفحه"} active={screenOn} onClick={() => toggle("screen")} />}
             {!isStaff && settings.studentsMayRaiseHand && <ToolButton showLabel icon={Hand} label={handRaised ? "پایین آوردن دست" : "بالا بردن دست"} active={handRaised} onClick={toggleHand} />}
+            <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--s1)] px-1.5 py-1">
+              {["👏", "👍", "❤️", "❓"].map((emoji) => (
+                <button key={emoji} type="button" onClick={() => sendReaction(emoji)} title="ارسال واکنش سریع" className="grid size-7 place-items-center rounded-lg text-sm transition hover:scale-110 hover:bg-[var(--s2)]">{emoji}</button>
+              ))}
+            </div>
           </div>
         </main>
 
@@ -350,13 +399,18 @@ function MeetingView({ channel, guest, access, title, organization, appearance, 
       </div>
 
       <AudioSink participants={participants} />
+      <DeviceTestModal open={deviceTestOpen} onClose={() => setDeviceTestOpen(false)} />
 
-      {isStaff && pollOpen && pollPos && (
-        <div style={{ left: pollPos.left, top: pollPos.top, maxHeight: pollPos.maxHeight }} className="fixed z-30 overflow-y-auto max-md:inset-x-2 max-md:!left-2 max-md:!top-auto max-md:bottom-24">
-          <ClassPoll variant="float" channel={channel} isStaff audience={participants.filter((p) => !p.identity.startsWith("staff:")).length} tick={pollTick} onChange={() => publish({ type: "poll" })} />
+      {reactions.length > 0 && (
+        <div className="pointer-events-none fixed bottom-20 left-6 z-40 flex flex-col items-start gap-1.5">
+          {reactions.map((r) => (
+            <span key={r.id} className="room-float flex items-center gap-1.5 rounded-full px-3 py-1 text-sm text-white shadow-lg">
+              <span className="text-base">{r.emoji}</span>
+              {r.name && <span className="max-w-[140px] truncate text-xs text-[var(--ink-2)]">{r.name}</span>}
+            </span>
+          ))}
         </div>
       )}
-
       {state === "reconnecting" && <div className="pointer-events-none absolute inset-x-0 top-14 z-40 mx-auto flex w-fit items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-medium text-slate-900"><Loader2 className="size-3.5 animate-spin" />اتصال قطع شد؛ در حال اتصال دوباره...</div>}
       {notice && <div className="pointer-events-none absolute inset-x-0 top-16 z-30 mx-auto w-fit max-w-[90vw] room-float rounded-2xl px-5 py-3 text-sm">{notice}</div>}
       {endsAt && !isStaff && <EndCountdown endsAt={endsAt} floating />}

@@ -5,8 +5,10 @@ import { Clapperboard, MonitorSmartphone } from "lucide-react";
 import { api } from "@/lib/api";
 
 // Staff-only: flips the class between studio (OBS) and desktop (interactive) on the same link.
-export function ModeSwitch({ channel, mode, onChange, className = "" }) {
+// Hidden automatically when Studio Mode is disabled for this class or organization plan.
+export function ModeSwitch({ channel, mode, studioAllowed = true, onChange, className = "" }) {
   const [busy, setBusy] = useState(false);
+  if (!studioAllowed) return null;
   const items = [["studio", "استودیویی", Clapperboard], ["desktop", "دسکتاپی", MonitorSmartphone]];
   async function pick(next) {
     if (next === mode || busy) return;

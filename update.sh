@@ -26,6 +26,8 @@ ls -1t "$APP_DIR"/backups/pre-update-*.tar.gz 2>/dev/null | tail -n +6 | xargs -
 
 status running "Fetching the new version"
 echo "▶ git pull"
+# Restore auto-modified lockfiles so fast-forward merge never aborts on npm churn
+git checkout -- unlimited-stream-front/package-lock.json unlimited-stream-backend/package-lock.json 2>/dev/null || true
 git fetch --quiet origin "$BRANCH"
 git merge --ff-only "origin/$BRANCH"
 NEW="$(git rev-parse --short HEAD)"
@@ -52,6 +54,8 @@ pm2 reload "$APP_DIR/ecosystem.config.js" --update-env
 echo "▶ health check"
 for i in $(seq 1 30); do curl -fsS http://127.0.0.1:5050/api/health >/dev/null 2>&1 && ok=1 && break; sleep 2; done
 [[ "${ok:-0}" == "1" ]] || false
+chmod +x "$APP_DIR/deploy/ultralive" "$APP_DIR/update.sh" 2>/dev/null || true
+ln -sf "$APP_DIR/deploy/ultralive" /usr/local/bin/ultralive 2>/dev/null || true
 rm -rf "$FRONT/.next.old"
 trap - ERR
 status done "Updated to ${NEW}."

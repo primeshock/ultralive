@@ -1,4 +1,4 @@
-# Koosha Live controlled load testing
+# Ultra Live controlled load testing
 
 This isolated runner measures real student-side LiveKit fan-out. It does not alter the production app, LiveKit ingress, codecs, Nginx, authentication, or MongoDB schemas.
 

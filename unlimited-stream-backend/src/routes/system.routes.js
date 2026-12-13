@@ -39,8 +39,21 @@ router.post('/restore', upload.single('backup'), async (req, res) => {
 });
 
 // ---- panel update ----
+const STALE_UPDATE_MS = 15 * 60 * 1000;
+
 async function readStatus() {
-  try { return JSON.parse(await fs.promises.readFile(STATUS_FILE, 'utf8')); } catch { return { state: 'idle' }; }
+  try {
+    const data = JSON.parse(await fs.promises.readFile(STATUS_FILE, 'utf8'));
+    if (data.state === 'running') {
+      const stamp = Date.parse(data.at || data.startedAt || '');
+      if (!Number.isNaN(stamp) && Date.now() - stamp > STALE_UPDATE_MS) {
+        return { ...data, state: 'failed', message: 'فرآیند به‌روزرسانی قبلی ناتمام ماند؛ می‌توانید دوباره تلاش کنید.' };
+      }
+    }
+    return data;
+  } catch {
+    return { state: 'idle' };
+  }
 }
 
 router.get('/version', async (_req, res) => {
@@ -64,11 +77,15 @@ router.post('/update', async (_req, res) => {
   if (status.state === 'running') return res.status(409).json({ error: 'به‌روزرسانی در حال اجراست.' });
   const script = path.join(APP_DIR, 'update.sh');
   if (!fs.existsSync(script)) return res.status(500).json({ error: 'update.sh پیدا نشد.' });
-  fs.writeFileSync(STATUS_FILE, JSON.stringify({ state: 'running', startedAt: new Date().toISOString() }));
+  const now = new Date().toISOString();
+  fs.writeFileSync(STATUS_FILE, JSON.stringify({ state: 'running', message: 'در حال آماده‌سازی به‌روزرسانی...', startedAt: now, at: now }));
   const log = fs.openSync(LOG_FILE, 'w');
   // setsid: the script must survive the backend being restarted by pm2 halfway through.
-  const child = spawn('setsid', ['bash', script, '--from-panel'], { cwd: APP_DIR, detached: true, stdio: ['ignore', log, log], env: process.env });
-  child.on('error', () => fs.writeFileSync(STATUS_FILE, JSON.stringify({ state: 'failed', error: 'اجرای update.sh ممکن نشد.' })));
+  const hasSetsid = fs.existsSync('/usr/bin/setsid') || fs.existsSync('/bin/setsid');
+  const cmd = hasSetsid ? 'setsid' : 'bash';
+  const args = hasSetsid ? ['bash', script, '--from-panel'] : [script, '--from-panel'];
+  const child = spawn(cmd, args, { cwd: APP_DIR, detached: true, stdio: ['ignore', log, log], env: process.env });
+  child.on('error', () => fs.writeFileSync(STATUS_FILE, JSON.stringify({ state: 'failed', message: 'اجرای update.sh ممکن نشد.', at: new Date().toISOString() })));
   child.unref();
   res.status(202).json({ ok: true });
 });

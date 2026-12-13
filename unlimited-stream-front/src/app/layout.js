@@ -25,7 +25,7 @@ export async function generateMetadata() {
 
   return {
     title,
-    description: "پلتفرم استریم زنده",
+    description: "پلتفرم کلاس آنلاین زنده Ultra Live",
     icons: { icon: faviconUrl || "/window.svg" },
   };
 }

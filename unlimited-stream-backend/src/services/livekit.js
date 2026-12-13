@@ -81,16 +81,25 @@ function roomName(channel) {
   return `class_${String(channel).toLowerCase()}`;
 }
 
-async function createStudentToken({ channel, identity, name, interactive = false }) {
+async function createStudentToken({ channel, identity, name, interactive = false, canPublish = false, canPublishSources = [] }) {
   assertEnabled();
   const token = new AccessToken(livekitApiKey, livekitApiSecret, {
     identity: `student:${identity}`,
     name: name || identity,
     ttl: '6h', // match the room-session TTL used for HLS/chat access
   });
-  // Students start subscribe-only; a host can later grant publish rights per participant
-  // (updateParticipant). Data + own-attributes let them raise a hand without publishing.
-  token.addGrant({ roomJoin: true, room: roomName(channel), canSubscribe: true, canPublish: false, canPublishData: interactive, canUpdateOwnMetadata: interactive });
+  const grant = {
+    roomJoin: true,
+    room: roomName(channel),
+    canSubscribe: true,
+    canPublish: Boolean(canPublish),
+    canPublishData: interactive,
+    canUpdateOwnMetadata: interactive,
+  };
+  if (canPublish && Array.isArray(canPublishSources) && canPublishSources.length > 0) {
+    grant.canPublishSources = canPublishSources;
+  }
+  token.addGrant(grant);
   return token.toJwt(); // returns a Promise in SDK v2 — callers already await this function
 }
 

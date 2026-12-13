@@ -70,6 +70,7 @@ app.get('/api/site', async (_req, res) => {
     adminPath: settings.adminPath || 'admin',
     logoUrl: normalizeAssetUrl(settings.logoUrl, '/site-logo'),
     faviconUrl: normalizeAssetUrl(settings.faviconUrl, '/site-favicon'),
+    enableIntegrations: Boolean(settings.enableIntegrations),
     livekit: settings.livekit || undefined,
     appearance: settings.appearance || undefined,
   });
@@ -88,8 +89,13 @@ app.use(liveRoutes); // -> /live/:channel
 app.use('/api/livekit', livekitRoutes);
 app.use('/api/meeting', require('./routes/meeting.routes'));
 app.use('/api/system', require('./routes/system.routes'));
-app.use('/api/integrations', require('./routes/integrations.routes'));
-app.use('/api/v1', require('./routes/public-api.routes'));
+const requireIntegrationsEnabled = async (_req, res, next) => {
+  const settings = await require('./models/SiteSettings').get();
+  if (!settings.enableIntegrations) return res.status(403).json({ error: 'اتصال API و وب‌هوک در تنظیمات پلتفرم غیرفعال است.' });
+  next();
+};
+app.use('/api/integrations', requireIntegrationsEnabled, require('./routes/integrations.routes'));
+app.use('/api/v1', requireIntegrationsEnabled, require('./routes/public-api.routes'));
 app.use('/api', phase2Routes);
 app.use(mediaRoutes);
 

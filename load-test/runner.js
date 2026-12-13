@@ -36,7 +36,7 @@ const DEFAULTS = {
 };
 
 function help() {
-  console.log(`Koosha Live controlled student load test\n\nUsage:\n  npm run loadtest -- --profile smoke [options]\n  npm run loadtest -- --profile 100 --allow-large --target-production\n\nOptions:\n  --profile <name>           smoke, 10, 25, 50, 100, 200, 300, 500, 600\n  --base-url <url>           Default: http://127.0.0.1:5000\n  --channel <username>       Teacher channel to join\n  --username <admin>         Owner/admin username for test-link creation\n  --password <password>      Owner/admin password (or KOOSHA_LOADTEST_PASSWORD)\n  --duration <seconds>       Override profile duration\n  --ramp-per-second <n>      Controlled connection ramp; default 2\n  --allow-large              Required for profiles above 100 users\n  --target-production        Required to use a non-local target\n  --list-profiles            Print profiles and exit\n  --help                     Show this help\n\nThreshold overrides:\n  --max-cpu <percent> --max-memory <percent> --max-error-rate <ratio>\n  --max-reconnect-rate <ratio> --max-event-loop-lag <ms>`);
+  console.log(`Ultra Live controlled student load test\n\nUsage:\n  npm run loadtest -- --profile smoke [options]\n  npm run loadtest -- --profile 100 --allow-large --target-production\n\nOptions:\n  --profile <name>           smoke, 10, 25, 50, 100, 200, 300, 500, 600\n  --base-url <url>           Default: http://127.0.0.1:5000\n  --channel <username>       Teacher channel to join\n  --username <admin>         Owner/admin username for test-link creation\n  --password <password>      Owner/admin password (or ULTRALIVE_LOADTEST_PASSWORD)\n  --duration <seconds>       Override profile duration\n  --ramp-per-second <n>      Controlled connection ramp; default 2\n  --allow-large              Required for profiles above 100 users\n  --target-production        Required to use a non-local target\n  --list-profiles            Print profiles and exit\n  --help                     Show this help\n\nThreshold overrides:\n  --max-cpu <percent> --max-memory <percent> --max-error-rate <ratio>\n  --max-reconnect-rate <ratio> --max-event-loop-lag <ms>`);
 }
 
 function parseArgs(argv) {
@@ -145,8 +145,10 @@ function validate(args, profile) {
   const isLocal = ['localhost', '127.0.0.1', '::1'].includes(base.hostname);
   if (!isLocal && !args.targetProduction) throw new Error('Non-local targets require explicit --target-production.');
   if (number(args.rampPerSecond, 0) <= 0) throw new Error('--ramp-per-second must be greater than zero.');
-  const hasAuthCookie = args.authCookie || process.env.KOOSHA_LOADTEST_AUTH_COOKIE;
-  if (!args.channel || (!hasAuthCookie && (!args.username || !(args.password || process.env.KOOSHA_LOADTEST_PASSWORD)))) throw new Error('--channel and authentication credentials are required.');
+  const envAuthCookie = process.env.ULTRALIVE_LOADTEST_AUTH_COOKIE || process.env.KOOSHA_LOADTEST_AUTH_COOKIE;
+  const envPassword = process.env.ULTRALIVE_LOADTEST_PASSWORD || process.env.KOOSHA_LOADTEST_PASSWORD;
+  const hasAuthCookie = args.authCookie || envAuthCookie;
+  if (!args.channel || (!hasAuthCookie && (!args.username || !(args.password || envPassword)))) throw new Error('--channel and authentication credentials are required.');
 }
 
 async function writeStatus(outputDir, testId, status) {
@@ -176,9 +178,9 @@ async function run(args) {
   };
   const testId = args.testId || `loadtest-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${args.profile}`;
   const startedAt = new Date();
-  const adminCookies = (args.authCookie || process.env.KOOSHA_LOADTEST_AUTH_COOKIE)
-    ? cookiesFromHeader(args.authCookie || process.env.KOOSHA_LOADTEST_AUTH_COOKIE)
-    : await login(args.baseUrl, args.username, args.password || process.env.KOOSHA_LOADTEST_PASSWORD);
+  const adminCookies = (args.authCookie || envAuthCookie)
+    ? cookiesFromHeader(args.authCookie || envAuthCookie)
+    : await login(args.baseUrl, args.username, args.password || envPassword);
   const rtc = await loadRtc();
   const clients = new Map();
   const errors = [];
@@ -267,7 +269,7 @@ async function run(args) {
 function average(values) { return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null; }
 function percentile(values, ratio) { if (!values.length) return null; const sorted = [...values].sort((a, b) => a - b); return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1)]; }
 function printReport(result, resultPath) {
-  console.log(`\nKoosha Live Load Test\n---------------------\nProfile: ${result.targetUsers} students\nDuration: ${result.durationSeconds}s\n\nConnections\n  Target:       ${result.targetUsers}\n  Connected:    ${result.successfulConnections}\n  Failed:       ${result.failedConnections}\n  Reconnects:   ${result.reconnects}\n\nLatency\n  Avg connect:  ${result.averageConnectLatencyMs ?? '-'} ms\n  P95 connect:  ${result.p95ConnectLatencyMs ?? '-'} ms\n\nErrors\n  Error rate:   ${(result.errorRate * 100).toFixed(2)}%\n\nInfrastructure\n  Peak CPU:     ${result.peakCpuPercent.toFixed(1)}%\n  Peak RAM:     ${result.peakMemoryPercent.toFixed(1)}%\n  Peak RX:      ${result.peakNetworkRxBytesPerSecond} B/s\n  Peak TX:      ${result.peakNetworkTxBytesPerSecond} B/s\n\nLiveKit\n  Peak rooms:   ${result.peakRooms}\n  Peak users:   ${result.peakParticipants}\n\nResult\n  Completed:    ${result.aborted ? 'NO' : 'YES'}\n  Aborted:      ${result.aborted ? 'YES: ' + result.abortReason : 'NO'}\n  JSON:         ${resultPath}`);
+  console.log(`\nUltra Live Load Test\n---------------------\nProfile: ${result.targetUsers} students\nDuration: ${result.durationSeconds}s\n\nConnections\n  Target:       ${result.targetUsers}\n  Connected:    ${result.successfulConnections}\n  Failed:       ${result.failedConnections}\n  Reconnects:   ${result.reconnects}\n\nLatency\n  Avg connect:  ${result.averageConnectLatencyMs ?? '-'} ms\n  P95 connect:  ${result.p95ConnectLatencyMs ?? '-'} ms\n\nErrors\n  Error rate:   ${(result.errorRate * 100).toFixed(2)}%\n\nInfrastructure\n  Peak CPU:     ${result.peakCpuPercent.toFixed(1)}%\n  Peak RAM:     ${result.peakMemoryPercent.toFixed(1)}%\n  Peak RX:      ${result.peakNetworkRxBytesPerSecond} B/s\n  Peak TX:      ${result.peakNetworkTxBytesPerSecond} B/s\n\nLiveKit\n  Peak rooms:   ${result.peakRooms}\n  Peak users:   ${result.peakParticipants}\n\nResult\n  Completed:    ${result.aborted ? 'NO' : 'YES'}\n  Aborted:      ${result.aborted ? 'YES: ' + result.abortReason : 'NO'}\n  JSON:         ${resultPath}`);
 }
 
 (async () => {

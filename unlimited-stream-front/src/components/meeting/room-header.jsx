@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clock, LogOut, Maximize2, Timer, UserRound, Video } from "lucide-react";
+import { Clock, Lock, LogOut, Maximize2, SlidersHorizontal, Timer, UserRound, Video } from "lucide-react";
 import { Quality } from "./panels";
 import { Tip } from "./tip";
 import { Pop, usePop } from "./rail";
@@ -58,19 +58,31 @@ function GuestName({ guest }) {
   );
 }
 
-/** The top bar shared by the desktop and the studio class rooms. `children` = host actions (settings, recording). */
-export function RoomHeader({ title, organization, endsAt, quality, qualityNode, onLeave, guest, children }) {
+/** The top bar shared by the desktop and the studio class rooms. Supports org logo + brand name (Adobe Connect style) and compact mobile layout. */
+export function RoomHeader({ title, organization, organizationLogo, endsAt, roomLocked = false, quality, qualityNode, onLeave, onDeviceTest, guest, children }) {
   return (
-    <header className="relative z-30 flex items-center justify-between gap-3 bg-[color-mix(in_oklab,var(--s2)_88%,#0a7bc4_12%)] px-4 py-2 shadow-[0_10px_24px_-14px_rgb(0_0_0/.7)]">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-8 place-items-center rounded-lg bg-[var(--accent)] text-white"><Video className="size-4" /></span>
-        <div className="min-w-0"><h1 className="truncate text-sm font-semibold">{title}</h1><p className="truncate text-[11px] text-[var(--ink-3)]">{organization || "کلاس آنلاین"}</p></div>
+    <header className="relative z-30 flex items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--s2)_88%,#0a7bc4_12%)] px-2.5 py-2 shadow-[0_10px_24px_-14px_rgb(0_0_0/.7)] sm:gap-3 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        {organizationLogo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={organizationLogo} alt={organization || "لوگو"} className="size-8 shrink-0 rounded-lg bg-white/10 object-contain p-0.5 sm:size-9" />
+        ) : (
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--accent)] text-white"><Video className="size-4" /></span>
+        )}
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-1.5 truncate text-xs font-semibold sm:text-sm">
+            <span className="truncate">{title}</span>
+            {roomLocked && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200"><Lock className="size-2.5" />قفل</span>}
+          </h1>
+          <p className="truncate text-[10px] text-[var(--ink-3)] sm:text-[11px]">{organization || "Ultra Live"}</p>
+        </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {endsAt && <EndCountdown endsAt={endsAt} />}
-        <ClassClock />
+        <span className="hidden xs:inline-flex sm:inline-flex"><ClassClock /></span>
         {qualityNode || (quality && <span className="hidden items-center gap-1.5 rounded-full bg-[var(--s2)] px-2.5 py-1.5 sm:flex"><Quality value={quality} /></span>)}
-        {guest && <GuestName guest={guest} />}
+        {onDeviceTest && <Tip label="تست میکروفون و دوربین"><button onClick={onDeviceTest} aria-label="تست میکروفون و دوربین" className="grid size-8 place-items-center rounded-lg bg-[var(--s2)] text-[var(--ink)] transition hover:bg-[var(--s3)] hover:text-white"><SlidersHorizontal className="size-4" /></button></Tip>}
+        {guest && guest.canRename !== false && <GuestName guest={guest} />}
         {children}
         <Tip label="تمام‌صفحه"><button onClick={() => document.documentElement.requestFullscreen?.()} className="hidden size-8 place-items-center rounded-lg bg-[var(--s2)] hover:bg-[var(--s3)] md:grid" aria-label="تمام‌صفحه"><Maximize2 className="size-4" /></button></Tip>
         <Tip label="خروج از کلاس"><button onClick={onLeave} aria-label="خروج از کلاس" className="grid size-8 place-items-center rounded-lg bg-[var(--s2)] text-[var(--ink)] transition hover:bg-rose-500/80 hover:text-white"><LogOut className="size-4" /></button></Tip>

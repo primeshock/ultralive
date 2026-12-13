@@ -12,6 +12,7 @@
 #   ultralive tune            raise connection/file limits for large classes (300+ viewers)
 #   ultralive doctor          deep health check: LiveKit keys, wss path, limits, errors
 #   ultralive reset-owner     set a new owner password
+#   ultralive reset-username  change the owner username
 set -uo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -155,6 +156,14 @@ cmd_reset_owner() {
   (cd "$BACKEND" && SEED_OWNER_USERNAME="$user" SEED_OWNER_PASSWORD="$pass" node scripts/seed-owner.js)
 }
 
+cmd_reset_username() {
+  local old_user new_user
+  old_user="$(ask 'Current owner username (leave empty for primary owner): ' '')"
+  new_user="$(ask 'New owner username (3-24 chars, a-z 0-9 _): ' '')"
+  [[ "$new_user" =~ ^[a-zA-Z0-9_]{3,24}$ ]] || die "Invalid username (use 3-24 letters, digits, or _)."
+  (cd "$BACKEND" && OLD_OWNER_USERNAME="$old_user" NEW_OWNER_USERNAME="$new_user" node scripts/reset-owner-username.js)
+}
+
 cmd_tune() {
   # shellcheck source=tune.sh
   source "$APP_DIR/deploy/tune.sh"
@@ -212,13 +221,14 @@ menu() {
   6) Restart services
   7) Backup
   8) Reset owner password
+  u) Reset owner username
   9) Deep health check (doctor)
   t) Tune for large classes
   0) Exit
 M
     case "$(ask 'Choose: ' 0)" in
       1) cmd_status ;; 2) cmd_logs ;; 3) cmd_update ;; 4) cmd_domain ;; 5) cmd_ssl ;;
-      6) cmd_restart all ;; 7) cmd_backup ;; 8) cmd_reset_owner ;; 9) cmd_doctor ;; t|T) cmd_tune ;; 0|q|"") exit 0 ;; *) warn "Unknown choice" ;;
+      6) cmd_restart all ;; 7) cmd_backup ;; 8) cmd_reset_owner ;; u|U) cmd_reset_username ;; 9) cmd_doctor ;; t|T) cmd_tune ;; 0|q|"") exit 0 ;; *) warn "Unknown choice" ;;
     esac
   done
 }
@@ -226,7 +236,7 @@ M
 case "${1:-menu}" in
   menu) menu ;; status) cmd_status ;; logs) shift; cmd_logs "${1:-}" ;; update) shift; cmd_update "${1:-}" ;;
   domain) shift; cmd_domain "${1:-}" ;; ssl) cmd_ssl ;; restart) shift; cmd_restart "${1:-all}" ;;
-  backup) cmd_backup ;; restore) shift; cmd_restore "${1:-}" ;; reset-owner) cmd_reset_owner ;; tune) cmd_tune ;; doctor) cmd_doctor ;;
-  version) git -C "$APP_DIR" log -1 --format='%h %s (%cr)' ;; -h|--help|help) sed -n 2,14p "$SELF" | sed 's/^# \{0,1\}//' ;;
+  backup) cmd_backup ;; restore) shift; cmd_restore "${1:-}" ;; reset-owner) cmd_reset_owner ;; reset-username) cmd_reset_username ;; tune) cmd_tune ;; doctor) cmd_doctor ;;
+  version) git -C "$APP_DIR" log -1 --format='%h %s (%cr)' ;; -h|--help|help) sed -n 2,15p "$SELF" | sed 's/^# \{0,1\}//' ;;
   *) die "Unknown command: $1  (try: ultralive help)" ;;
 esac

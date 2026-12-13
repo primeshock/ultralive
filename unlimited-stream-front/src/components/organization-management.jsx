@@ -1,15 +1,72 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, LogIn, LogOut, Plus, RefreshCw } from "lucide-react";
+import { Building2, LogIn, LogOut, Plus, RefreshCw, Settings2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 
+const DEFAULT_PLAN = {
+  name: "Standard",
+  maxStudents: 100,
+  maxConcurrentWebcams: 4,
+  maxClasses: 10,
+  maxConcurrentUsers: 200,
+  allowStudioMode: false,
+  allowRecording: true,
+  expiresAt: "",
+};
+
 function formatDate(value) {
-  return value ? new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium" }).format(new Date(value)) : "-";
+  return value ? new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium" }).format(new Date(value)) : "نامحدود";
+}
+
+function toDateInput(value) {
+  if (!value) return "";
+  try { return new Date(value).toISOString().slice(0, 10); } catch { return ""; }
+}
+
+function PlanFields({ plan, onChange }) {
+  const set = (key, value) => onChange({ ...plan, [key]: value });
+  return (
+    <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="space-y-1">
+        <Label className="text-xs">نام پلن</Label>
+        <Input value={plan.name || ""} onChange={(e) => set("name", e.target.value)} placeholder="مثلاً حرفه‌ای" />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">حداکثر دانش‌آموز قابل تعریف</Label>
+        <Input type="number" min={1} value={plan.maxStudents} onChange={(e) => set("maxStudents", Number(e.target.value) || 1)} dir="ltr" />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">حداکثر وبکم همزمان باز</Label>
+        <Input type="number" min={1} value={plan.maxConcurrentWebcams} onChange={(e) => set("maxConcurrentWebcams", Number(e.target.value) || 1)} dir="ltr" />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">حداکثر تعداد کلاس</Label>
+        <Input type="number" min={1} value={plan.maxClasses} onChange={(e) => set("maxClasses", Number(e.target.value) || 1)} dir="ltr" />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">حداکثر کاربر همزمان</Label>
+        <Input type="number" min={1} value={plan.maxConcurrentUsers} onChange={(e) => set("maxConcurrentUsers", Number(e.target.value) || 1)} dir="ltr" />
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">تاریخ انقضای اشتراک (اختیاری)</Label>
+        <Input type="date" value={plan.expiresAt || ""} onChange={(e) => set("expiresAt", e.target.value)} dir="ltr" />
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-xs sm:col-span-2 lg:col-span-1">
+        <input type="checkbox" checked={Boolean(plan.allowStudioMode)} onChange={(e) => set("allowStudioMode", e.target.checked)} />
+        <span>دسترسی به حالت استودیویی (OBS)</span>
+      </label>
+      <label className="flex cursor-pointer items-center gap-2 text-xs sm:col-span-2 lg:col-span-1">
+        <input type="checkbox" checked={Boolean(plan.allowRecording)} onChange={(e) => set("allowRecording", e.target.checked)} />
+        <span>امکان ضبط کلاس</span>
+      </label>
+    </div>
+  );
 }
 
 export function OrganizationManagement({ activeOrganization, onContextChange }) {
@@ -18,7 +75,9 @@ export function OrganizationManagement({ activeOrganization, onContextChange }) 
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ name: "", slug: "", ownerUsername: "", ownerPassword: "" });
+  const [editingPlanId, setEditingPlanId] = useState(null);
+  const [editPlan, setEditPlan] = useState(DEFAULT_PLAN);
+  const [form, setForm] = useState({ name: "", slug: "", ownerUsername: "", ownerPassword: "", plan: { ...DEFAULT_PLAN } });
 
   async function loadOrganizations() {
     setLoading(true);
@@ -32,7 +91,6 @@ export function OrganizationManagement({ activeOrganization, onContextChange }) 
     }
   }
 
-  // The initial request owns its loading lifecycle and refreshes the server-backed list.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { loadOrganizations(); }, []);
 
@@ -42,9 +100,40 @@ export function OrganizationManagement({ activeOrganization, onContextChange }) 
     setError("");
     setMessage("");
     try {
-      await api.createOrganization({ ...form, slug: `org-${Date.now()}` });
-      setForm({ name: "", slug: "", ownerUsername: "", ownerPassword: "" });
-      setMessage("سازمان با موفقیت ساخته شد.");
+      await api.createOrganization({
+        name: form.name,
+        slug: `org-${Date.now()}`,
+        ownerUsername: form.ownerUsername,
+        ownerPassword: form.ownerPassword,
+        plan: { ...form.plan, expiresAt: form.plan.expiresAt || null },
+      });
+      setForm({ name: "", slug: "", ownerUsername: "", ownerPassword: "", plan: { ...DEFAULT_PLAN } });
+      setMessage("سازمان و پلن اشتراک با موفقیت ساخته شد.");
+      await loadOrganizations();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEditPlan(org) {
+    setEditingPlanId(org._id);
+    setEditPlan({
+      ...DEFAULT_PLAN,
+      ...(org.plan || {}),
+      expiresAt: toDateInput(org.plan?.expiresAt),
+    });
+  }
+
+  async function savePlan(orgId) {
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      await api.updateOrganization(orgId, { plan: { ...editPlan, expiresAt: editPlan.expiresAt || null } });
+      setEditingPlanId(null);
+      setMessage("پلن اشتراک سازمان ذخیره شد.");
       await loadOrganizations();
     } catch (err) {
       setError(err.message);
@@ -106,17 +195,78 @@ export function OrganizationManagement({ activeOrganization, onContextChange }) 
       ) : null}
 
       <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle>سازمان‌ها</CardTitle><Button variant="outline" size="sm" onClick={loadOrganizations} disabled={loading}><RefreshCw className="ml-2 size-4" />به‌روزرسانی</Button></CardHeader>
+        <CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle>سازمان‌ها و اشتراک‌ها</CardTitle><Button variant="outline" size="sm" onClick={loadOrganizations} disabled={loading}><RefreshCw className="ml-2 size-4" />به‌روزرسانی</Button></CardHeader>
         <CardContent>
           {error && <p className="mb-4 text-sm text-destructive">{error}</p>}
           {message && <p className="mb-4 text-sm text-emerald-600">{message}</p>}
-          {loading ? <p className="text-sm text-muted-foreground">در حال دریافت سازمان‌ها...</p> : organizations.length === 0 ? <p className="text-sm text-muted-foreground">هنوز سازمانی ساخته نشده است.</p> : <div className="space-y-3">{organizations.map((organization) => <div key={organization._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4"><div><p className="font-semibold">{organization.name}</p><p className="text-sm text-muted-foreground">مالک: {organization.ownerId?.displayName || organization.ownerId?.username || "-"} · {formatDate(organization.createdAt)}</p></div><div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-muted px-3 py-1 text-xs">{organization.status}</span><Button size="sm" onClick={() => enterOrganization(organization)} disabled={organization.status !== "ACTIVE"}><LogIn className="ml-2 size-4" />ورود به پنل</Button><Button size="sm" variant="outline" onClick={() => changeStatus(organization)}>{organization.status === "ACTIVE" ? "تعلیق" : "فعال‌سازی"}</Button><Button size="sm" variant="destructive" onClick={() => deleteOrganization(organization)}>حذف</Button></div></div>)}</div>}
+          {loading ? <p className="text-sm text-muted-foreground">در حال دریافت سازمان‌ها...</p> : organizations.length === 0 ? <p className="text-sm text-muted-foreground">هنوز سازمانی ساخته نشده است.</p> : (
+            <div className="space-y-3">
+              {organizations.map((org) => {
+                const plan = { ...DEFAULT_PLAN, ...(org.plan || {}) };
+                const usage = org.usage || { students: 0, classes: 0, admins: 0 };
+                return (
+                  <div key={org._id} className="space-y-3 rounded-lg border p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold">{org.name}</p>
+                          <Badge variant="outline">{plan.name}</Badge>
+                          <Badge variant={org.status === "ACTIVE" && !org.expired ? "default" : "destructive"}>
+                            {org.expired ? "منقضی‌شده" : org.status === "ACTIVE" ? "فعال" : "تعلیق"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          مالک: <span dir="ltr">{org.ownerId?.username || "-"}</span> · انقضا: {formatDate(plan.expiresAt)}
+                        </p>
+                        <div className="flex flex-wrap gap-2 pt-1 text-xs text-muted-foreground">
+                          <span className="rounded bg-muted px-2 py-0.5">دانش‌آموز: {usage.students} / {plan.maxStudents}</span>
+                          <span className="rounded bg-muted px-2 py-0.5">کلاس: {usage.classes} / {plan.maxClasses}</span>
+                          <span className="rounded bg-muted px-2 py-0.5">وبکم همزمان: {plan.maxConcurrentWebcams}</span>
+                          <span className="rounded bg-muted px-2 py-0.5">استودیویی: {plan.allowStudioMode ? "فعال" : "غیرفعال"}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button size="sm" onClick={() => enterOrganization(org)} disabled={org.status !== "ACTIVE"}><LogIn className="ml-1 size-4" />ورود به پنل</Button>
+                        <Button size="sm" variant="outline" onClick={() => editingPlanId === org._id ? setEditingPlanId(null) : startEditPlan(org)}>
+                          {editingPlanId === org._id ? <X className="ml-1 size-4" /> : <Settings2 className="ml-1 size-4" />}پلن
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => changeStatus(org)}>{org.status === "ACTIVE" ? "تعلیق" : "فعال‌سازی"}</Button>
+                        <Button size="sm" variant="destructive" onClick={() => deleteOrganization(org)}>حذف</Button>
+                      </div>
+                    </div>
+                    {editingPlanId === org._id && (
+                      <div className="space-y-3 border-t pt-3">
+                        <PlanFields plan={editPlan} onChange={setEditPlan} />
+                        <div className="flex gap-2">
+                          <Button size="sm" disabled={saving} onClick={() => void savePlan(org._id)}>{saving ? "در حال ذخیره..." : "ذخیره پلن"}</Button>
+                          <Button size="sm" variant="outline" onClick={() => setEditingPlanId(null)}>انصراف</Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>ساخت سازمان</CardTitle></CardHeader>
-        <CardContent><form onSubmit={createOrganization} className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="org-name">نام سازمان</Label><Input id="org-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></div><div className="space-y-2"><Label htmlFor="org-owner">نام کاربری مالک</Label><Input id="org-owner" dir="ltr" value={form.ownerUsername} onChange={(event) => setForm({ ...form, ownerUsername: event.target.value })} pattern="[a-zA-Z0-9_]{3,24}" required /></div><div className="space-y-2"><Label htmlFor="org-password">رمز مالک</Label><Input id="org-password" type="password" minLength={8} value={form.ownerPassword} onChange={(event) => setForm({ ...form, ownerPassword: event.target.value })} required /></div><div className="flex items-end sm:col-span-2"><Button type="submit" disabled={saving}><Plus className="ml-2 size-4" />{saving ? "در حال ساخت..." : "ساخت سازمان"}</Button></div></form></CardContent>
+        <CardHeader><CardTitle>ساخت سازمان جدید و تعریف پلن اشتراک</CardTitle></CardHeader>
+        <CardContent>
+          <form onSubmit={createOrganization} className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-2"><Label htmlFor="org-name">نام سازمان</Label><Input id="org-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></div>
+              <div className="space-y-2"><Label htmlFor="org-owner">نام کاربری مالک</Label><Input id="org-owner" dir="ltr" value={form.ownerUsername} onChange={(e) => setForm({ ...form, ownerUsername: e.target.value })} pattern="[a-zA-Z0-9_]{3,24}" required /></div>
+              <div className="space-y-2"><Label htmlFor="org-password">رمز مالک (حداقل ۸ کاراکتر)</Label><Input id="org-password" type="password" minLength={8} value={form.ownerPassword} onChange={(e) => setForm({ ...form, ownerPassword: e.target.value })} required /></div>
+            </div>
+            <div className="space-y-2">
+              <Label>تنظیمات پلن اشتراک</Label>
+              <PlanFields plan={form.plan} onChange={(plan) => setForm({ ...form, plan })} />
+            </div>
+            <Button type="submit" disabled={saving}><Plus className="ml-2 size-4" />{saving ? "در حال ساخت..." : "ساخت سازمان"}</Button>
+          </form>
+        </CardContent>
       </Card>
     </div>
   );

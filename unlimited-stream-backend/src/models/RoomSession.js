@@ -3,8 +3,12 @@ const mongoose = require('mongoose');
 const roomSessionSchema = new mongoose.Schema(
   {
     channel: { type: String, required: true, lowercase: true },
-    externalUserId: { type: String, required: true }, // WordPress user id
-    displayName: { type: String, default: '' }, // from the WP token, for chat display
+    externalUserId: { type: String, required: true }, // WordPress user id or guest-...
+    displayName: { type: String, default: '' }, // display name shown in class
+    phone: { type: String, default: '' }, // optional/mandatory guest mobile (staff-only)
+    isGuest: { type: Boolean, default: false },
+    ip: { type: String, default: '' },
+    userAgent: { type: String, default: '' },
     sessionId: { type: String, required: true, unique: true },
     deviceId: { type: String, required: true },
     lastSeenAt: { type: Date, default: Date.now },

@@ -6,10 +6,15 @@ const classSchema = new mongoose.Schema(
     slug: { type: String, required: true, trim: true, lowercase: true, unique: true, index: true },
     description: { type: String, default: '', maxlength: 2000 },
     // studio: OBS -> LiveKit ingress, viewers only. desktop: interactive WebRTC meeting room.
-    mode: { type: String, enum: ['studio', 'desktop'], default: 'studio', index: true },
+    mode: { type: String, enum: ['studio', 'desktop'], default: 'desktop', index: true },
+    studioEnabled: { type: Boolean, default: false },
     visibility: { type: String, enum: ['public', 'private'], default: 'private', index: true },
     accessModes: { type: [String], enum: ['login', 'api', 'public', 'guest'], default: ['login'] },
     guestAccess: { type: Boolean, default: false },
+    requireGuestPhone: { type: Boolean, default: false },
+    allowGuestRename: { type: Boolean, default: true },
+    adminIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    presenterUserIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     // Kept optional for legacy streaming records; academic classes do not need a channel.
     channel: { type: String, trim: true, lowercase: true, unique: true, sparse: true, index: true },
     displayName: { type: String, default: '' },

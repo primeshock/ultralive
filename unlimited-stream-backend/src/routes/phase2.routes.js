@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const { requireAuth } = require('../middleware/auth.middleware');
 const { requireRole } = require('../middleware/requireRole');
 const Class = require('../models/Class');
+const ClassEnrollment = require('../models/ClassEnrollment');
 const LiveSession = require('../models/LiveSession');
 const Attendance = require('../models/Attendance');
 const AdminNote = require('../models/AdminNote');
@@ -13,6 +14,8 @@ const User = require('../models/User');
 const { hashPassword } = require('../utils/password');
 const { generateStreamKey } = require('../utils/streamKey');
 const { organizationFilter, isSuperOwner } = require('../utils/organizationScope');
+const { assertOrganizationActive, loadOrganizationPlan, isStudioAllowed } = require('../utils/orgPlan');
+const { clearChannelCache } = require('../controllers/stream.controller');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('admin', 'owner', 'SUPER_OWNER', 'ORGANIZATION_OWNER', 'ADMIN_L1', 'ADMIN_L2'));
@@ -79,7 +82,13 @@ function canManageClass(req, classDoc) {
   if (isSuperOwner(req.user)) {
     return String(classDoc.organizationId || '') === String(req.organizationContext?._id || '') || (!req.organizationContext && !classDoc.organizationId);
   }
-  return String(classDoc.organizationId || '') === String(req.user.organizationId || '') && (String(classDoc.ownerId || '') === String(req.user._id) || ['ORGANIZATION_OWNER', 'ADMIN_L1', 'ADMIN_L2'].includes(req.user.role));
+  if (String(classDoc.organizationId || '') !== String(req.user.organizationId || '')) return false;
+  if (['ORGANIZATION_OWNER', 'ADMIN_L1'].includes(req.user.role)) return true;
+  if (String(classDoc.ownerId || '') === String(req.user._id)) return true;
+  if (req.user.role === 'ADMIN_L2') {
+    return Array.isArray(classDoc.adminIds) && classDoc.adminIds.some((id) => String(id) === String(req.user._id));
+  }
+  return false;
 }
 
 async function loadClass(req, res, next) {
@@ -90,7 +99,9 @@ async function loadClass(req, res, next) {
   next();
 }
 
-function serializeClass(classDoc) {
+function serializeClass(classDoc, plan = null) {
+  const studioEnabled = Boolean(classDoc.studioEnabled);
+  const studioAllowed = plan ? isStudioAllowed(classDoc, plan) : studioEnabled;
   return {
     id: classDoc._id,
     title: classDoc.title,
@@ -99,9 +110,16 @@ function serializeClass(classDoc) {
     visibility: classDoc.visibility,
     accessModes: classDoc.accessModes?.length ? classDoc.accessModes : [classDoc.visibility === 'public' ? 'public' : 'login'],
     guestAccess: Boolean(classDoc.guestAccess),
-    mode: classDoc.mode || 'studio',
+    requireGuestPhone: Boolean(classDoc.requireGuestPhone),
+    allowGuestRename: classDoc.allowGuestRename !== false,
+    mode: studioAllowed && classDoc.mode === 'studio' ? 'studio' : 'desktop',
+    studioEnabled,
+    studioAllowed,
+    adminIds: classDoc.adminIds || [],
+    presenterUserIds: classDoc.presenterUserIds || [],
     settings: classDoc.settings,
     ownerId: classDoc.ownerId,
+    organizationId: classDoc.organizationId || null,
     createdAt: classDoc.createdAt,
     updatedAt: classDoc.updatedAt,
   };
@@ -110,14 +128,19 @@ function serializeClass(classDoc) {
 function normalizedClassPayload(body = {}) {
   const requestedModes = Array.isArray(body.accessModes) ? body.accessModes.filter((mode) => ['login', 'api', 'public', 'guest'].includes(mode)) : [];
   const accessModes = requestedModes.length ? [...new Set(requestedModes)] : [body.visibility === 'public' ? 'public' : 'login'];
+  const studioEnabled = Boolean(body.studioEnabled);
+  const mode = studioEnabled && body.mode === 'studio' ? 'studio' : 'desktop';
   return {
     title: String(body.title || '').trim(),
     slug: String(body.slug || '').trim().toLowerCase(),
     description: String(body.description || '').trim(),
     visibility: body.visibility === 'public' ? 'public' : 'private',
-    mode: body.mode === 'desktop' ? 'desktop' : 'studio',
+    studioEnabled,
+    mode,
     accessModes,
     guestAccess: Boolean(body.guestAccess) || accessModes.includes('guest'),
+    requireGuestPhone: Boolean(body.requireGuestPhone),
+    allowGuestRename: body.allowGuestRename !== false,
     channel: String(body.channel || body.slug || '').trim().toLowerCase(),
     settings: body.settings && typeof body.settings === 'object' ? body.settings : {},
   };
@@ -125,12 +148,28 @@ function normalizedClassPayload(body = {}) {
 
 router.get('/classes', async (req, res) => {
   const filter = { ...organizationFilter(req) };
-  if (!isSuperOwner(req.user) && !['ORGANIZATION_OWNER', 'ADMIN_L1', 'ADMIN_L2'].includes(req.user.role)) filter.ownerId = req.user._id;
-  const classes = await Class.find(filter).sort({ createdAt: -1 });
-  res.json(classes.map(serializeClass));
+  if (req.user.role === 'ADMIN_L2') {
+    filter.$or = [{ ownerId: req.user._id }, { adminIds: req.user._id }];
+  } else if (!isSuperOwner(req.user) && !['ORGANIZATION_OWNER', 'ADMIN_L1'].includes(req.user.role)) {
+    filter.ownerId = req.user._id;
+  }
+  const orgId = isSuperOwner(req.user) ? req.organizationContext?._id || null : req.user.organizationId || null;
+  const [{ plan }, classes] = await Promise.all([loadOrganizationPlan(orgId), Class.find(filter).sort({ createdAt: -1 })]);
+  res.json(classes.map((c) => serializeClass(c, plan)));
 });
 
 router.post('/classes', async (req, res) => {
+  const orgId = isSuperOwner(req.user) ? req.organizationContext?._id || null : req.user.organizationId || null;
+  const { plan } = await assertOrganizationActive(orgId);
+  if (orgId) {
+    const classCount = await Class.countDocuments({ organizationId: orgId });
+    if (classCount >= plan.maxClasses) {
+      return res.status(403).json({ error: `سقف مجاز ساخت کلاس در پلن این سازمان (${plan.maxClasses} کلاس) تکمیل شده است.` });
+    }
+  }
+  if ((req.body?.studioEnabled || req.body?.mode === 'studio') && !plan.allowStudioMode) {
+    return res.status(403).json({ error: 'حالت استودیویی در پلن فعلی این سازمان فعال نیست.' });
+  }
   const payload = normalizedClassPayload(req.body);
   if (!payload.title || !payload.slug) {
     return res.status(400).json({ error: 'عنوان و slug الزامی هستند.' });
@@ -144,12 +183,16 @@ router.post('/classes', async (req, res) => {
     streamTitle: payload.title,
     accessMode: payload.visibility,
     ownerId: req.user._id,
-    organizationId: isSuperOwner(req.user) ? req.organizationContext?._id || null : req.user.organizationId || null,
+    organizationId: orgId,
   });
-  res.status(201).json(serializeClass(classDoc));
+  res.status(201).json(serializeClass(classDoc, plan));
 });
 
 router.patch('/classes/:classId', loadClass, async (req, res) => {
+  const { plan } = await assertOrganizationActive(req.classDoc.organizationId);
+  if ((req.body?.studioEnabled === true || req.body?.mode === 'studio') && !plan.allowStudioMode) {
+    return res.status(403).json({ error: 'حالت استودیویی در پلن فعلی این سازمان فعال نیست.' });
+  }
   const payload = normalizedClassPayload({ ...req.classDoc.toObject(), ...req.body });
   if (!payload.title || !payload.slug) {
     return res.status(400).json({ error: 'عنوان و slug الزامی هستند.' });
@@ -159,7 +202,8 @@ router.patch('/classes/:classId', loadClass, async (req, res) => {
   if (!req.classDoc.displayName) req.classDoc.displayName = payload.title;
   if (!req.classDoc.streamTitle) req.classDoc.streamTitle = payload.title;
   await req.classDoc.save();
-  res.json(serializeClass(req.classDoc));
+  clearChannelCache(req.classDoc.slug);
+  res.json(serializeClass(req.classDoc, plan));
 });
 
 router.delete('/classes/:classId', loadClass, async (req, res) => {
@@ -205,6 +249,36 @@ router.get('/classes/:classId/reports/attendance', loadClass, async (req, res) =
   res.send(`\uFEFF${lines.join('\r\n')}`);
 });
 
+router.get('/classes/overview', async (req, res) => {
+  const filter = { ...organizationFilter(req) };
+  if (req.user.role === 'ADMIN_L2') {
+    filter.$or = [{ ownerId: req.user._id }, { adminIds: req.user._id }];
+  } else if (!isSuperOwner(req.user) && !['ORGANIZATION_OWNER', 'ADMIN_L1'].includes(req.user.role)) {
+    filter.ownerId = req.user._id;
+  }
+  const classDocs = await Class.find(filter).select('_id title slug mode studioEnabled guestAccess isLive').lean();
+  const classIds = classDocs.map((c) => c._id);
+  const [recentSessions, liveSessions] = await Promise.all([
+    LiveSession.find({ classId: { $in: classIds } }).sort({ startedAt: -1 }).limit(20).lean(),
+    LiveSession.find({ classId: { $in: classIds }, status: 'live' }).sort({ startedAt: -1 }).lean(),
+  ]);
+  const liveIds = liveSessions.map((s) => s._id);
+  const onlineCounts = liveIds.length
+    ? await Attendance.aggregate([
+        { $match: { sessionId: { $in: liveIds }, leftAt: null } },
+        { $group: { _id: '$sessionId', count: { $sum: 1 } } },
+      ])
+    : [];
+  const onlineBySession = Object.fromEntries(onlineCounts.map((r) => [String(r._id), r.count]));
+  const totalOnline = onlineCounts.reduce((acc, r) => acc + r.count, 0);
+  res.json({
+    totalClasses: classDocs.length,
+    liveSessions: liveSessions.map((s) => ({ ...s, onlineCount: onlineBySession[String(s._id)] || 0 })),
+    recentSessions,
+    totalOnline,
+  });
+});
+
 router.get('/classes/:classId', loadClass, async (req, res) => {
   res.json(serializeClass(req.classDoc));
 });
@@ -241,8 +315,43 @@ router.get('/sessions/:sessionId/attendance', async (req, res) => {
   const classDoc = await Class.findOne({ _id: session.classId, ...organizationFilter(req) });
   if (!classDoc) return res.status(404).json({ error: 'کلاس پیدا نشد.' });
   if (!canManageClass(req, classDoc)) return res.status(403).json({ error: 'به این جلسه دسترسی ندارید.' });
-  const attendance = await Attendance.find({ sessionId: session._id }).populate('studentId').sort({ joinedAt: 1 });
+  const attendance = await Attendance.find({ sessionId: session._id }).populate('studentId', 'name externalId phone').sort({ joinedAt: 1 });
   res.json(attendance);
+});
+
+router.get('/sessions/:sessionId/attendance/export', async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.sessionId)) return res.status(404).json({ error: 'جلسه پیدا نشد.' });
+  const session = await LiveSession.findById(req.params.sessionId);
+  if (!session) return res.status(404).json({ error: 'جلسه پیدا نشد.' });
+  const classDoc = await Class.findOne({ _id: session.classId, ...organizationFilter(req) });
+  if (!classDoc) return res.status(404).json({ error: 'کلاس پیدا نشد.' });
+  if (!canManageClass(req, classDoc)) return res.status(403).json({ error: 'به این جلسه دسترسی ندارید.' });
+  const rows = await Attendance.find({ sessionId: session._id }).populate('studentId', 'name externalId phone').sort({ joinedAt: 1 }).lean();
+  const now = Date.now();
+  const lines = [['نام', 'نوع کاربر', 'شناسه / نام کاربری', 'شماره موبایل', 'آی‌پی اتصال', 'زمان ورود', 'زمان خروج', 'مدت حضور (دقیقه)'].map(csvCell).join(',')];
+  for (const row of rows) {
+    const name = row.displayName || row.studentId?.name || row.externalUserId || 'کاربر';
+    const type = row.isGuest ? 'مهمان' : 'عضو';
+    const id = row.studentId?.externalId || row.externalUserId || '';
+    const phone = row.phone || row.studentId?.phone || '';
+    const secs = row.leftAt ? (row.duration || Math.max(0, Math.round((new Date(row.leftAt) - new Date(row.joinedAt)) / 1000))) : Math.max(0, Math.round((now - new Date(row.joinedAt).getTime()) / 1000));
+    const mins = Math.round(secs / 60);
+    lines.push([
+      name,
+      type,
+      id,
+      phone,
+      row.ip || '',
+      row.joinedAt ? new Date(row.joinedAt).toISOString() : '',
+      row.leftAt ? new Date(row.leftAt).toISOString() : 'آنلاین',
+      mins,
+    ].map(csvCell).join(','));
+  }
+  res.set({
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="session-${classDoc.slug}-${String(session._id).slice(-6)}.csv"`,
+  });
+  res.send(`\uFEFF${lines.join('\r\n')}`);
 });
 
 router.get('/classes/:classId/notes', loadClass, async (req, res) => {

@@ -16,7 +16,8 @@ function normalize(raw, results) {
   const closesAt = raw.closesAt ? new Date(raw.closesAt).getTime() : null;
   return {
     id, question: raw.question, mode: raw.mode, showResults: Boolean(raw.showResults), revealed: Boolean(raw.revealed),
-    voted: raw.votedOptionId || null, closesAt, isOpen: raw.votingOpen ?? (Boolean(raw.isOpen) && (!closesAt || closesAt > Date.now())),
+    voted: results?.votedOptionId ? String(results.votedOptionId) : raw.votedOptionId ? String(raw.votedOptionId) : null,
+    closesAt, isOpen: raw.votingOpen ?? (Boolean(raw.isOpen) && (!closesAt || closesAt > Date.now())),
     hasResults: Boolean(results || raw.results),
     options: raw.options.map((o) => ({ id: String(o.id || o._id), text: o.text, isCorrect: o.isCorrect, count: counts[String(o.id || o._id)] || 0 })),
   };
@@ -106,10 +107,11 @@ function Creator({ channel, onDone, onCancel }) {
  * Compact poll / quiz dock shown right above the chat input.
  * Students: vote, then see minimal results once voting ends. Host: create, watch live stats, close, reveal, reset.
  */
-export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, variant = "float" }) {
+export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, variant = "top-dock", forceOpen = false }) {
   const [poll, setPoll] = useState(null);
   const [creating, setCreating] = useState(false);
   const [dismissed, setDismissed] = useState(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [pick, setPick] = useState(null);
   const [error, setError] = useState("");
   const alive = useRef(true);
@@ -138,50 +140,69 @@ export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, 
   const act = async (fn) => { setError(""); try { await fn(); await load(); onChange?.(); } catch (e) { setError(e.message); } };
   const vote = () => act(() => api.votePoll(channel, poll.id, pick));
 
-  const shell = variant === "dock"
-    ? "poll-in mx-2 mb-1.5 rounded-lg border border-[var(--line)] bg-[var(--s1)] p-2.5 text-white"
-    : "room-float poll-in w-[304px] max-w-[calc(100vw-1.5rem)] rounded-2xl p-3";
+  const shell = variant === "top-dock"
+    ? "poll-in shrink-0 rounded-xl border border-[var(--line-strong)] bg-[color-mix(in_oklab,var(--s2)_72%,transparent)] p-2.5 text-white"
+    : variant === "dock"
+      ? "poll-in mx-2 mb-1.5 rounded-lg border border-[var(--line)] bg-[var(--s1)] p-2.5 text-white"
+      : "room-float poll-in w-[304px] max-w-[calc(100vw-1.5rem)] rounded-2xl p-3";
   if (isStaff && creating) return <div className={shell}><Creator channel={channel} onCancel={() => setCreating(false)} onDone={() => { setCreating(false); load(); onChange?.(); }} /></div>;
 
   if (!poll) {
-    if (!isStaff) return null;
-    return <div className={`${shell} flex items-center justify-between gap-2`}><span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-2)]"><BarChart3 className="size-3.5" />نظرسنجی فعالی نیست</span><button onClick={() => setCreating(true)} className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--accent-hover)]">ساخت</button></div>;
+    if (!isStaff || (variant === "top-dock" && !forceOpen)) return null;
+    return <div className={`${shell} flex items-center justify-between gap-2`}><span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-2)]"><BarChart3 className="size-3.5" />نظرسنجی فعالی نیست</span><button onClick={() => setCreating(true)} className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--accent-hover)]">ساخت نظرسنجی</button></div>;
   }
   if (!isStaff && dismissed === poll.id) return null;
 
   const finished = !poll.isOpen;
+  const isCollapsed = collapsed && !forceOpen;
   const resultsVisible = isStaff || finished || poll.showResults || Boolean(poll.voted && poll.hasResults);
   return (
     <div className={shell}>
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[11px] text-[var(--accent-ink)]"><BarChart3 className="size-3" />{poll.mode === "quiz" ? "آزمون" : "نظرسنجی"}{finished ? " · پایان‌یافته" : ""}</span>
-        <span className="flex items-center gap-2">{!finished && <Left closesAt={poll.closesAt} />}{!isStaff && <button onClick={() => setDismissed(poll.id)} aria-label="بستن" className="text-[var(--ink-3)] hover:text-white"><X className="size-3.5" /></button>}</span>
+        <button type="button" onClick={() => setCollapsed((c) => !c)} className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--accent-ink)]">
+          <BarChart3 className="size-3.5" />{poll.mode === "quiz" ? "آزمون" : "نظرسنجی"}{finished ? " · پایان‌یافته" : ""}
+        </button>
+        <span className="flex items-center gap-2">
+          {!finished && <Left closesAt={poll.closesAt} />}
+          <button type="button" onClick={() => setCollapsed((c) => !c)} className="text-[10px] text-[var(--ink-3)] hover:text-white">{isCollapsed ? "باز کردن" : "جمع‌کردن"}</button>
+          {!isStaff && <button onClick={() => setDismissed(poll.id)} aria-label="بستن" className="text-[var(--ink-3)] hover:text-white"><X className="size-3.5" /></button>}
+        </span>
       </div>
-      <p className="mb-1.5 text-[13px] font-medium leading-5">{poll.question}</p>
 
-      {!isStaff && !finished && !poll.voted ? (
-        <div className="space-y-1">
-          {poll.options.map((o) => (
-            <button key={o.id} onClick={() => setPick(o.id)} className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-start text-[12px] transition ${pick === o.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--line)] bg-[var(--s1)] hover:bg-[var(--s2)]"}`}>
-              <span className={`size-3 shrink-0 rounded-full border ${pick === o.id ? "border-[var(--accent)] bg-[var(--accent)]" : "border-white/30"}`} />{o.text}
-            </button>
-          ))}
-          <button disabled={!pick} onClick={vote} className="w-full rounded-md bg-[var(--accent)] py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40">ثبت پاسخ</button>
-        </div>
-      ) : resultsVisible && poll.hasResults ? <Bars poll={poll} audience={audience} isStaff={isStaff} />
-        : <p className="py-1 text-[12px] text-[var(--ink-3)]">{finished ? "رأی‌گیری بسته شد." : "پاسخ شما ثبت شد؛ نتیجه پس از پایان نمایش داده می‌شود."}</p>}
+      {!isCollapsed && (
+        <>
+          <p className="mb-1.5 text-[13px] font-medium leading-5">{poll.question}</p>
 
-      {isStaff && (
-        <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--line)] pt-1.5">
-          {!finished && <button onClick={() => act(() => api.closePoll(poll.id))} className="flex items-center gap-1 rounded-md bg-[var(--s2)] px-2 py-1 text-[11px] hover:bg-[var(--s3)]"><Lock className="size-3" />بستن رأی‌گیری</button>}
-          {poll.mode === "quiz" && !poll.revealed && <button onClick={() => act(() => api.revealPoll(poll.id))} className="flex items-center gap-1 rounded-md bg-[var(--s2)] px-2 py-1 text-[11px] hover:bg-[var(--s3)]"><Eye className="size-3" />نمایش پاسخ</button>}
-          <button onClick={() => act(() => api.resetPoll(poll.id))} className="flex items-center gap-1 rounded-md bg-[var(--s2)] px-2 py-1 text-[11px] hover:bg-[var(--s3)]"><RotateCcw className="size-3" />ریست</button>
-          <Switch checked={poll.showResults} onChange={(v) => act(() => api.updatePoll(poll.id, { showResults: v }))} label="نتیجه برای دانش‌آموز" />
-          <button onClick={() => { if (window.confirm("این نظرسنجی و رأی‌هایش حذف شود؟")) act(() => api.deletePoll(poll.id).then(() => setPoll(null))); }} title="حذف نظرسنجی" aria-label="حذف نظرسنجی" className="grid size-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"><Trash className="size-3" /></button>
-          <button onClick={() => setCreating(true)} className="ms-auto flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--accent-hover)]"><Plus className="size-3" />جدید</button>
-        </div>
+          {!finished && !poll.voted && (
+            <div className="mb-2 space-y-1">
+              {poll.options.map((o) => (
+                <button key={o.id} onClick={() => setPick(o.id)} className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-start text-[12px] transition ${pick === o.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--line)] bg-[var(--s1)] hover:bg-[var(--s2)]"}`}>
+                  <span className={`size-3 shrink-0 rounded-full border ${pick === o.id ? "border-[var(--accent)] bg-[var(--accent)]" : "border-white/30"}`} />{o.text}
+                </button>
+              ))}
+              <button disabled={!pick} onClick={vote} className="w-full rounded-md bg-[var(--accent)] py-1.5 text-[12px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-40">ثبت پاسخ</button>
+            </div>
+          )}
+
+          {resultsVisible && poll.hasResults ? (
+            <Bars poll={poll} audience={audience} isStaff={isStaff} />
+          ) : (poll.voted || finished) && !isStaff ? (
+            <p className="py-1 text-[12px] text-[var(--ink-3)]">{finished ? "رأی‌گیری بسته شد." : "پاسخ شما ثبت شد؛ نتیجه پس از پایان نمایش داده می‌شود."}</p>
+          ) : null}
+
+          {isStaff && (
+            <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--line)] pt-1.5">
+              {!finished && <button onClick={() => act(() => api.closePoll(poll.id))} className="flex items-center gap-1 rounded-md bg-[var(--s2)] px-2 py-1 text-[11px] hover:bg-[var(--s3)]"><Lock className="size-3" />بستن رأی‌گیری</button>}
+              {poll.mode === "quiz" && !poll.revealed && <button onClick={() => act(() => api.revealPoll(poll.id))} className="flex items-center gap-1 rounded-md bg-[var(--s2)] px-2 py-1 text-[11px] hover:bg-[var(--s3)]"><Eye className="size-3" />نمایش پاسخ</button>}
+              <button onClick={() => act(() => api.resetPoll(poll.id))} className="flex items-center gap-1 rounded-md bg-[var(--s2)] px-2 py-1 text-[11px] hover:bg-[var(--s3)]"><RotateCcw className="size-3" />ریست</button>
+              <Switch checked={poll.showResults} onChange={(v) => act(() => api.updatePoll(poll.id, { showResults: v }))} label="نتیجه برای دانش‌آموز" />
+              <button onClick={() => { if (window.confirm("این نظرسنجی و رأی‌هایش حذف شود؟")) act(() => api.deletePoll(poll.id).then(() => setPoll(null))); }} title="حذف نظرسنجی" aria-label="حذف نظرسنجی" className="grid size-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"><Trash className="size-3" /></button>
+              <button onClick={() => setCreating(true)} className="ms-auto flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--accent-hover)]"><Plus className="size-3" />جدید</button>
+            </div>
+          )}
+          {error && <p className="mt-1 text-[11px] text-rose-300">{error}</p>}
+        </>
       )}
-      {error && <p className="mt-1 text-[11px] text-rose-300">{error}</p>}
     </div>
   );
 }

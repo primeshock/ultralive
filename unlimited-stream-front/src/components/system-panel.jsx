@@ -17,7 +17,10 @@ export function SystemPanel() {
   const [restoreResult, setRestoreResult] = useState("");
   const file = useRef(null);
 
-  const loadVersion = useCallback(() => api.systemVersion().then(setVersion).catch((e) => setError(e.message)), []);
+  const loadVersion = useCallback(() => api.systemVersion().then((v) => {
+    setVersion(v);
+    if (v?.status?.state === "running") setStatus(v.status);
+  }).catch((e) => setError(e.message)), []);
   useEffect(() => { loadVersion(); }, [loadVersion]);
   useEffect(() => {
     if (status?.state !== "running") return undefined;

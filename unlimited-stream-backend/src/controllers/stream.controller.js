@@ -5,6 +5,7 @@ const { serverIp, publicPort: apiPort } = require('../config/env');
 const { syncChannelLiveState } = require('../services/livekit');
 const { findStreamTarget, streamName } = require('../utils/streamTarget');
 const Organization = require('../models/Organization');
+const { getEffectivePlan, isStudioAllowed } = require('../utils/orgPlan');
 
 const mediaCtx = { serverIp, apiPort };
 
@@ -35,12 +36,24 @@ async function getChannel(req, res) {
   if (live !== null) target.isLive = live;
   const channel = { ...publicUser(target, mediaCtx), ...(target.showViewerCount ? { viewerCount: getViewerCount(username) } : {}) };
   if (target.constructor?.modelName === 'Class') {
-    const organization = await Organization.findById(target.organizationId).select('name logoVersion classAppearance');
+    const organization = await Organization.findById(target.organizationId).select('name brandName logoVersion classAppearance plan status');
+    const plan = getEffectivePlan(organization);
+    const studioAllowed = isStudioAllowed(target, plan);
     channel.accessModes = target.accessModes?.length ? target.accessModes : [target.visibility === 'public' ? 'public' : 'login'];
     channel.guestAccess = Boolean(target.guestAccess);
-    channel.meeting = { showParticipantsToStudents: target.settings?.showParticipantsToStudents !== false, studentsMayRaiseHand: target.settings?.studentsMayRaiseHand !== false };
+    channel.requireGuestPhone = Boolean(target.requireGuestPhone);
+    channel.allowGuestRename = target.allowGuestRename !== false;
+    channel.studioEnabled = Boolean(target.studioEnabled);
+    channel.studioAllowed = studioAllowed;
+    channel.mode = studioAllowed && target.mode === 'studio' ? 'studio' : 'desktop';
+    channel.maxConcurrentWebcams = plan.maxConcurrentWebcams;
+    channel.meeting = {
+      showParticipantsToStudents: target.settings?.showParticipantsToStudents !== false,
+      studentsMayRaiseHand: target.settings?.studentsMayRaiseHand !== false,
+      allowAllMicrophones: Boolean(target.settings?.allowAllMicrophones),
+    };
     channel.appearance = target.settings?.appearance || organization?.classAppearance || {};
-    channel.organization = organization ? { id: organization._id, name: organization.name, logoUrl: organization.logoVersion ? `/api/organization-logos/${organization._id}.png?v=${organization.logoVersion}` : null } : null;
+    channel.organization = organization ? { id: organization._id, name: organization.brandName || organization.name, logoUrl: organization.logoVersion ? `/api/organization-logos/${organization._id}.png?v=${organization.logoVersion}` : null } : null;
   }
   const payload = { channel };
   channelCache.set(username, { at: Date.now(), payload });

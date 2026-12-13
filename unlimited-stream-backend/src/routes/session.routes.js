@@ -4,13 +4,32 @@ const User = require('../models/User');
 const RoomSession = require('../models/RoomSession');
 const Moderation = require('../models/Moderation');
 const AttendanceLog = require('../models/AttendanceLog');
+const Organization = require('../models/Organization');
 const { verifyWpToken, signRoomSession } = require('../utils/joinToken');
 const Class = require('../models/Class');
-const { findStreamTarget, streamName } = require('../utils/streamTarget');
-
+const { findStreamTarget, streamName, isClassTarget } = require('../utils/streamTarget');
+const { getClientIp } = require('../utils/clientIp');
+const { isOrganizationActive } = require('../utils/orgPlan');
 const { readGuest, writeGuest, cleanName, newGuestId } = require('../utils/publicGuest');
+const { roomService, roomName } = require('../services/livekit');
+
 const router = express.Router();
-const SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6h — tune to your longest class length
+const SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6h
+
+function normalizeDigits(value) {
+  return String(value || '')
+    .trim()
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+}
+
+function isGuestOpen(target) {
+  if (!target) return false;
+  if (isClassTarget(target)) {
+    return Boolean(target.guestAccess || target.accessMode === 'public' || (target.accessModes || []).includes('guest') || (target.accessModes || []).includes('public'));
+  }
+  return target.accessMode === 'public';
+}
 
 router.get('/join', async (req, res) => {
   let payload;
@@ -31,6 +50,8 @@ router.get('/join', async (req, res) => {
       .send(ban.scope === 'permanent' ? 'شما از این کلاس محروم شده‌اید.' : 'شما موقتاً از این کلاس محروم هستید.');
   }
 
+  const ip = getClientIp(req);
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
   const deviceCookie = req.cookies?.[`device_${channel}`];
   const existing = await RoomSession.findOne({ channel, externalUserId: payload.userId });
 
@@ -43,16 +64,21 @@ router.get('/join', async (req, res) => {
     }
     if (stillValid && sameDevice) {
       existing.expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+      if (ip) existing.ip = ip;
+      if (userAgent) existing.userAgent = userAgent;
       await existing.save();
       return issueCookiesAndRedirect(res, channel, existing);
     }
-    await existing.deleteOne(); // expired, clean up
+    await existing.deleteOne();
   }
 
   const session = await RoomSession.create({
     channel,
     externalUserId: payload.userId,
     displayName: payload.displayName || '',
+    isGuest: false,
+    ip,
+    userAgent,
     sessionId: crypto.randomUUID(),
     deviceId: deviceCookie || crypto.randomUUID(),
     expiresAt: new Date(Date.now() + SESSION_TTL_MS),
@@ -63,89 +89,174 @@ router.get('/join', async (req, res) => {
     channel,
     externalUserId: payload.userId,
     displayName: payload.displayName || '',
+    isGuest: false,
+    ip,
+    userAgent,
   }).catch(() => {});
 });
 
+// Legacy public token redirect -> sends user directly to the unified class entry page.
 router.get('/public/:token', async (req, res) => {
   const token = req.params.token;
   const [classDoc, teacher] = await Promise.all([
-    Class.findOne({ publicAccessToken: token, $or: [{ accessMode: 'public' }, { accessModes: { $in: ['public', 'guest'] } }, { guestAccess: true }] }).select('+publicAccessToken'),
-    User.findOne({ publicAccessToken: token, accessMode: 'public', role: 'teacher' }).select('+publicAccessToken'),
+    Class.findOne({ publicAccessToken: token }).select('+publicAccessToken'),
+    User.findOne({ publicAccessToken: token, role: 'teacher' }).select('+publicAccessToken'),
   ]);
   const target = classDoc || teacher;
-  if (!target || (target.constructor?.modelName === 'Class' && !target.guestAccess && target.accessMode !== 'public' && !(target.accessModes || []).includes('guest'))) return res.status(404).send('لینک همگانی نامعتبر یا غیرفعال است.');
+  if (!target || !isGuestOpen(target)) return res.status(404).send('لینک همگانی نامعتبر یا غیرفعال است.');
   const channel = streamName(target);
-  res.cookie(`public_class_${channel}`, target.publicAccessToken, { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure, maxAge: SESSION_TTL_MS });
   res.redirect(`/channel/${channel}`);
 });
 
-// Public-link guests: no account, just a display name they choose (and may change later).
-async function guestStatus(req, channel) {
-  if (!(await require('../utils/classAccess').canAccessClass(channel, req.cookies || {}))) return { guest: false, allowed: false };
-  // a logged-in account or a room-session student is not a guest
+// Unified guest status check (works for both RoomSession guests and legacy public-link guests)
+async function resolveGuestInfo(req, channel) {
+  const target = await findStreamTarget(channel);
+  const allowGuestRename = target ? target.allowGuestRename !== false : true;
   const { COOKIE_NAME, verifyToken } = require('../utils/jwt');
-  try { if (req.cookies?.[COOKIE_NAME] && verifyToken(req.cookies[COOKIE_NAME])) return { guest: false, allowed: true }; } catch { /* not logged in */ }
-  try { await require('../utils/checkStudentAccess').checkStudentAccess(channel, req.cookies || {}); return { guest: false, allowed: true }; } catch { /* not a room-session student */ }
-  return { guest: true, allowed: true };
+  try {
+    if (req.cookies?.[COOKIE_NAME] && verifyToken(req.cookies[COOKIE_NAME])) {
+      return { guest: false, allowed: true, name: '', allowGuestRename };
+    }
+  } catch { /* not logged in */ }
+
+  try {
+    const access = await require('../utils/checkStudentAccess').checkStudentAccess(channel, req.cookies || {});
+    if (access.session?.isGuest) {
+      return { guest: true, allowed: true, name: access.displayName || '', session: access.session, allowGuestRename };
+    }
+    return { guest: false, allowed: true, name: access.displayName || '', allowGuestRename };
+  } catch { /* not a room-session user */ }
+
+  if (await require('../utils/classAccess').canAccessClass(channel, req.cookies || {})) {
+    const legacyGuest = readGuest(req.cookies, channel);
+    return { guest: true, allowed: true, name: legacyGuest?.name || '', legacy: true, allowGuestRename };
+  }
+  return { guest: false, allowed: false, name: '', allowGuestRename };
 }
 
 router.get('/public-guest/:channel', async (req, res) => {
   const channel = String(req.params.channel || '').toLowerCase();
-  const status = await guestStatus(req, channel);
-  const guest = status.guest ? readGuest(req.cookies, channel) : null;
-  res.json({ guest: status.guest, name: guest?.name || '' });
+  const info = await resolveGuestInfo(req, channel);
+  res.json({ guest: info.guest, name: info.name, allowGuestRename: info.allowGuestRename });
 });
 
-router.post('/public-guest/:channel', async (req, res) => {
+async function handleGuestRename(req, res) {
   const channel = String(req.params.channel || '').toLowerCase();
-  const status = await guestStatus(req, channel);
-  if (!status.allowed) return res.status(403).json({ error: 'دسترسی ندارید.' });
-  if (!status.guest) return res.status(400).json({ error: 'این بخش فقط برای ورود با لینک همگانی است.' });
+  const info = await resolveGuestInfo(req, channel);
+  if (!info.allowed) return res.status(403).json({ error: 'دسترسی ندارید.' });
+  if (!info.guest) return res.status(400).json({ error: 'این بخش فقط برای مهمانان فعال است.' });
+  if (!info.allowGuestRename) return res.status(403).json({ error: 'تغییر نام مهمان توسط مدیر کلاس غیرفعال شده است.' });
   const name = cleanName(req.body?.name);
   if (name.length < 2) return res.status(400).json({ error: 'نام باید حداقل ۲ حرف باشد.' });
-  const current = readGuest(req.cookies, channel);
-  writeGuest(res, channel, { id: current?.id || newGuestId(), name });
+
+  if (info.session) {
+    info.session.displayName = name;
+    await info.session.save();
+    await roomService().updateParticipant(roomName(channel), `student:${info.session.externalUserId}`, undefined, undefined, name).catch(() => {});
+  } else {
+    const current = readGuest(req.cookies, channel);
+    const id = current?.id || newGuestId();
+    writeGuest(res, channel, { id, name });
+    await roomService().updateParticipant(roomName(channel), `student:public:${id}`, undefined, undefined, name).catch(() => {});
+  }
   res.json({ ok: true, name });
-});
+}
+
+router.post('/public-guest/:channel', handleGuestRename);
+router.patch('/guest-name/:channel', handleGuestRename);
 
 router.get('/access/:channel', async (req, res) => {
   const { canAccessClass } = require('../utils/classAccess');
   const channel = String(req.params.channel || '').toLowerCase();
   const target = await findStreamTarget(channel);
-  const modes = target?.accessModes?.length ? target.accessModes : target?.accessMode === 'public' || target?.visibility === 'public' ? ['public'] : ['login'];
+  if (!target) return res.status(404).json({ error: 'کلاس پیدا نشد.' });
+
+  let orgName = '';
+  if (target.organizationId) {
+    const org = await Organization.findById(target.organizationId).select('name status plan');
+    if (org && !isOrganizationActive(org)) {
+      return res.status(403).json({ error: 'اشتراک این سازمان غیرفعال یا منقضی شده است.' });
+    }
+    orgName = org?.name || '';
+  }
+
+  const guestAccess = isGuestOpen(target);
   res.json({
     allowed: await canAccessClass(channel, req.cookies || {}),
-    loginAllowed: modes.includes('login'),
-    guestAllowed: Boolean(target && (target.guestAccess || modes.includes('guest'))),
+    loginAllowed: true,
+    guestAccess,
+    guestAllowed: guestAccess,
+    roomLocked: Boolean(target.settings?.roomLocked),
+    requireGuestPhone: Boolean(target.requireGuestPhone),
+    allowGuestRename: target.allowGuestRename !== false,
+    classTitle: target.title || target.displayName || channel,
+    organizationName: orgName,
   });
 });
 
+// Unified Guest Join: always requires displayName; phone is optional or mandatory based on class setting.
+// DisplayName is shown in class; phone is stored privately in DB for staff/admin only.
 router.post('/guest/:channel', async (req, res) => {
   const channel = String(req.params.channel || '').toLowerCase();
   const target = await findStreamTarget(channel);
-  const modes = target?.accessModes?.length ? target.accessModes : [];
-  if (!target || (!target.guestAccess && !modes.includes('guest'))) return res.status(403).json({ error: 'ورود مهمان برای این کلاس فعال نیست.' });
+  if (!target || !isGuestOpen(target)) {
+    return res.status(403).json({ error: 'ورود مهمان برای این کلاس فعال نیست.' });
+  }
+  if (target.settings?.roomLocked) {
+    return res.status(423).json({ error: 'کلاس توسط مدیر قفل شده است و امکان ورود مهمان جدید وجود ندارد.' });
+  }
+  if (target.organizationId) {
+    const org = await Organization.findById(target.organizationId).select('status plan');
+    if (org && !isOrganizationActive(org)) {
+      return res.status(403).json({ error: 'اشتراک این سازمان غیرفعال یا منقضی شده است.' });
+    }
+  }
 
-  const phone = String(req.body?.phone || req.body?.displayName || '')
-    .trim()
-    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-  if (!/^09\d{9}$/.test(phone)) return res.status(400).json({ error: 'شماره موبایل باید ۱۱ رقمی و با ۰۹ شروع شود.' });
+  const displayName = cleanName(req.body?.displayName || req.body?.name);
+  if (displayName.length < 2) {
+    return res.status(400).json({ error: 'نام نمایشی باید حداقل ۲ حرف باشد.' });
+  }
 
+  const rawPhone = normalizeDigits(req.body?.phone);
+  if (target.requireGuestPhone) {
+    if (!/^09\d{9}$/.test(rawPhone)) {
+      return res.status(400).json({ error: 'شماره موبایل معتبر ۱۱ رقمی (شروع با ۰۹) برای ورود مهمان الزامی است.' });
+    }
+  } else if (rawPhone && !/^09\d{9}$/.test(rawPhone)) {
+    return res.status(400).json({ error: 'فرمت شماره موبایل نامعتبر است (۱۱ رقم و شروع با ۰۹).' });
+  }
+
+  const ip = getClientIp(req);
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
   const externalUserId = `guest-${crypto.randomBytes(12).toString('hex')}`;
   const deviceId = crypto.randomUUID();
   const session = await RoomSession.create({
     channel,
     externalUserId,
-    displayName: phone,
+    displayName,
+    phone: rawPhone,
+    isGuest: true,
+    ip,
+    userAgent,
     sessionId: crypto.randomUUID(),
     deviceId,
     expiresAt: new Date(Date.now() + SESSION_TTL_MS),
   });
+
+  AttendanceLog.create({
+    channel,
+    externalUserId,
+    displayName,
+    phone: rawPhone,
+    isGuest: true,
+    ip,
+    userAgent,
+  }).catch(() => {});
+
   const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure, maxAge: SESSION_TTL_MS };
   res.cookie(`device_${channel}`, deviceId, cookieOpts);
   res.cookie(`room_session_${channel}`, signRoomSession({ channel, externalUserId, sessionId: session.sessionId, deviceId }), cookieOpts);
-  res.json({ ok: true, channel });
+  res.json({ ok: true, channel, displayName });
 });
 
 function issueCookiesAndRedirect(res, channel, session) {
@@ -156,7 +267,6 @@ function issueCookiesAndRedirect(res, channel, session) {
     deviceId: session.deviceId,
   });
 
-  // secure:false to match the existing us_token cookie (no HTTPS in this deployment).
   const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure, maxAge: SESSION_TTL_MS };
   res.cookie(`device_${channel}`, session.deviceId, cookieOpts);
   res.cookie(`room_session_${channel}`, token, cookieOpts);

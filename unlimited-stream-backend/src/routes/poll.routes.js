@@ -148,9 +148,12 @@ router.get('/polls/:pollId/results', async (req, res) => {
   const poll = await loadManagedPoll(req, res);
   if (!poll) return;
 
-  const counts = await PollResponse.aggregate([
-    { $match: { pollId: poll._id } },
-    { $group: { _id: '$optionId', count: { $sum: 1 } } },
+  const [counts, myVote] = await Promise.all([
+    PollResponse.aggregate([
+      { $match: { pollId: poll._id } },
+      { $group: { _id: '$optionId', count: { $sum: 1 } } },
+    ]),
+    PollResponse.findOne({ pollId: poll._id, userId: `staff:${req.user._id}` }).select('optionId'),
   ]);
   const countMap = Object.fromEntries(counts.map((c) => [String(c._id), c.count]));
 
@@ -159,6 +162,7 @@ router.get('/polls/:pollId/results', async (req, res) => {
     mode: poll.mode,
     isOpen: poll.isEffectivelyOpen(),
     revealed: poll.isEffectivelyRevealed(),
+    votedOptionId: myVote?.optionId || null,
     results: poll.options.map((o) => ({
       optionId: o._id,
       text: o.text,

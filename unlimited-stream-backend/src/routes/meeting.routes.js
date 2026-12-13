@@ -14,7 +14,11 @@ const Class = require('../models/Class');
 const LiveSession = require('../models/LiveSession');
 const { canAccessClass } = require('../utils/classAccess');
 const { checkStudentAccess } = require('../utils/checkStudentAccess');
+const RoomSession = require('../models/RoomSession');
 const { loadOrganizationContext } = require('../utils/organizationScope');
+const { loadOrganizationPlan, isStudioAllowed } = require('../utils/orgPlan');
+const { getParticipantMeta, setParticipantMeta } = require('../utils/participantMeta');
+const { cleanName } = require('../utils/publicGuest');
 const { findStreamTarget, canManageStreamTarget, isClassTarget } = require('../utils/streamTarget');
 const { roomService, roomName } = require('../services/livekit');
 const { corsOrigin, livekitUrl, livekitApiKey, livekitApiSecret, recordingsDir } = require('../config/env');
@@ -90,6 +94,8 @@ function meetingSettings(target) {
   return {
     showParticipantsToStudents: s.showParticipantsToStudents !== false,
     studentsMayRaiseHand: s.studentsMayRaiseHand !== false,
+    allowAllMicrophones: Boolean(s.allowAllMicrophones),
+    roomLocked: Boolean(s.roomLocked),
     stage: { content: s.stage?.content || null, boardOpen: Boolean(s.stage?.boardOpen), page: s.stage?.page || 1, boardPage: s.stage?.boardPage || 1 },
   };
 }
@@ -97,21 +103,58 @@ function meetingSettings(target) {
 // ---- state & settings ----------------------------------------------------
 router.get('/:channel/state', loadTarget, requireViewer, async (req, res) => {
   const manager = req.isStaff || req.isPresenter;
-  const files = isClassTarget(req.target) ? await ClassFile.find({ classSlug: req.channel, ...(manager ? {} : { studentVisible: true }) }).sort({ createdAt: -1 }).limit(200) : [];
-  const activeRecording = req.isStaff ? await Recording.findOne({ classSlug: req.channel, status: 'recording' }).select('startedAt') : null;
+  const [files, activeRecording, planInfo] = await Promise.all([
+    isClassTarget(req.target) ? ClassFile.find({ classSlug: req.channel, ...(manager ? {} : { studentVisible: true }) }).sort({ createdAt: -1 }).limit(200) : [],
+    req.isStaff ? Recording.findOne({ classSlug: req.channel, status: 'recording' }).select('startedAt') : null,
+    loadOrganizationPlan(req.target.organizationId),
+  ]);
   const recording = Boolean(activeRecording);
-  res.json({ mode: req.target.mode || 'studio', isStaff: req.isStaff, presenters: req.target.settings?.presenters || [], identity: req.identity, recording, recordingSince: activeRecording?.startedAt || null, settings: meetingSettings(req.target), endsAt: endTimers.get(req.channel)?.endsAt || null, files: files.map((f) => fileView(req.channel, f)) });
+  const studioAllowed = isClassTarget(req.target) ? isStudioAllowed(req.target, planInfo.plan) : true;
+  const effectiveMode = studioAllowed && req.target.mode === 'studio' ? 'studio' : 'desktop';
+  res.json({
+    mode: effectiveMode,
+    studioAllowed,
+    maxConcurrentWebcams: planInfo.plan.maxConcurrentWebcams,
+    allowRecording: Boolean(planInfo.plan.allowRecording),
+    isStaff: req.isStaff,
+    presenters: req.target.settings?.presenters || [],
+    boardWriters: req.target.settings?.boardWriters || [],
+    identity: req.identity,
+    recording,
+    recordingSince: activeRecording?.startedAt || null,
+    settings: meetingSettings(req.target),
+    endsAt: endTimers.get(req.channel)?.endsAt || null,
+    files: files.map((f) => fileView(req.channel, f)),
+  });
 });
 
 router.post('/:channel/settings', loadTarget, requireStaff, requireClass, async (req, res) => {
   const body = req.body || {};
   const settings = { ...(req.target.settings || {}) };
-  for (const key of ['showParticipantsToStudents', 'studentsMayRaiseHand']) {
+  const prevAllowAllMics = Boolean(settings.allowAllMicrophones);
+  for (const key of ['showParticipantsToStudents', 'studentsMayRaiseHand', 'allowAllMicrophones', 'roomLocked']) {
     if (typeof body[key] === 'boolean') settings[key] = body[key];
   }
   req.target.settings = settings;
   req.target.markModified('settings');
   await req.target.save();
+  require('../controllers/stream.controller').clearChannelCache(req.channel);
+
+  // Adobe Connect style: sync microphone permission across all currently connected non-staff participants
+  if (typeof body.allowAllMicrophones === 'boolean' && body.allowAllMicrophones !== prevAllowAllMics) {
+    const room = roomName(req.channel);
+    const presenterSet = new Set(settings.presenters || []);
+    const participants = await roomService().listParticipants(room).catch(() => []);
+    for (const p of participants) {
+      if (p.identity.startsWith('staff:') || p.identity.startsWith('ingress:') || p.identity.startsWith('monitor:')) continue;
+      if (presenterSet.has(p.identity)) continue; // never downgrade presenters
+      const names = new Set((p.permission?.canPublish ? p.permission.canPublishSources || [] : []).map((v) => SOURCE_NAMES[v]).filter(Boolean));
+      if (body.allowAllMicrophones) names.add('microphone');
+      else names.delete('microphone');
+      await setSources(room, p.identity, names).catch(() => {});
+    }
+  }
+
   const view = meetingSettings(req.target);
   await broadcast(req.channel, { type: 'settings', settings: view });
   res.json(view);
@@ -121,6 +164,12 @@ router.post('/:channel/settings', loadTarget, requireStaff, requireClass, async 
 router.post('/:channel/mode', loadTarget, requireStaff, requireClass, async (req, res) => {
   const mode = req.body?.mode;
   if (!['studio', 'desktop'].includes(mode)) return res.status(400).json({ error: 'حالت نامعتبر است.' });
+  if (mode === 'studio') {
+    const { plan } = await loadOrganizationPlan(req.target.organizationId);
+    if (!isStudioAllowed(req.target, plan)) {
+      return res.status(403).json({ error: 'حالت استودیویی برای این کلاس یا پلن سازمان فعال نیست.' });
+    }
+  }
   req.target.mode = mode;
   await req.target.save();
   require('../controllers/stream.controller').clearChannelCache(req.channel);
@@ -162,7 +211,9 @@ router.get('/:channel/board', loadTarget, requireViewer, async (req, res) => {
   res.json({ strokes: doc?.strokes || [] });
 });
 
-router.put('/:channel/board', loadTarget, requireManager, requireClass, async (req, res) => {
+router.put('/:channel/board', loadTarget, requireViewer, requireClass, async (req, res) => {
+  const isBoardWriter = Boolean(req.identity && (req.target.settings?.boardWriters || []).includes(req.identity));
+  if (!(req.isStaff || req.isPresenter || isBoardWriter)) return res.status(403).json({ error: 'اجازهٔ نوشتن روی تخته ندارید.' });
   const { key, strokes } = req.body || {};
   if (!boardKeyOk(key) || !Array.isArray(strokes) || strokes.length > 4000) return res.status(400).json({ error: 'داده نامعتبر است.' });
   await ClassBoard.updateOne({ classSlug: req.channel, key }, { $set: { strokes } }, { upsert: true });
@@ -272,17 +323,45 @@ router.delete('/:channel/files/:fileId', loadTarget, requireStaff, requireClass,
 router.get('/:channel/participants', loadTarget, requireStaff, async (req, res) => {
   let list = [];
   try { list = await roomService().listParticipants(roomName(req.channel)); } catch { /* room not created yet */ }
-  res.json(list.filter((p) => !p.identity.startsWith('monitor:') && !p.identity.startsWith('ingress:')).map((p) => ({
-    identity: p.identity,
-    name: p.name,
-    isStaff: p.identity.startsWith('staff:'),
-    presenter: (req.target.settings?.presenters || []).includes(p.identity),
-    handRaised: p.attributes?.hand === '1',
-    canPublish: Boolean(p.permission?.canPublish),
-    sources: (p.permission?.canPublishSources || []).map((s) => Object.keys(SOURCE).find((k) => SOURCE[k] === s)).filter(Boolean),
-    publishing: (p.tracks || []).map((t) => t.source),
-    joinedAt: Number(p.joinedAt) * 1000,
-  })));
+  const visible = list.filter((p) => !p.identity.startsWith('monitor:') && !p.identity.startsWith('ingress:'));
+  const sessions = await RoomSession.find({ channel: req.channel }).select('externalUserId displayName phone isGuest ip userAgent').lean();
+  const sessionByExt = Object.fromEntries(sessions.map((s) => [s.externalUserId, s]));
+
+  res.json(visible.map((p) => {
+    const extId = p.identity.startsWith('student:') ? p.identity.slice('student:'.length) : '';
+    const session = extId ? sessionByExt[extId] : null;
+    const live = getParticipantMeta(req.channel, p.identity);
+    return {
+      identity: p.identity,
+      name: p.name,
+      isStaff: p.identity.startsWith('staff:'),
+      isGuest: Boolean(session?.isGuest || live?.isGuest || extId.startsWith('guest-') || extId.startsWith('public:')),
+      ip: live?.ip || session?.ip || '',
+      phone: session?.phone || live?.phone || '',
+      username: live?.username || (extId && !extId.startsWith('guest-') && !extId.startsWith('public:') ? extId : ''),
+      presenter: (req.target.settings?.presenters || []).includes(p.identity),
+      boardWriter: (req.target.settings?.boardWriters || []).includes(p.identity),
+      handRaised: p.attributes?.hand === '1',
+      handAt: Number(p.attributes?.handAt || 0),
+      canPublish: Boolean(p.permission?.canPublish),
+      sources: (p.permission?.canPublishSources || []).map((s) => Object.keys(SOURCE).find((k) => SOURCE[k] === s)).filter(Boolean),
+      publishing: (p.tracks || []).map((t) => t.source),
+      joinedAt: Number(p.joinedAt) * 1000,
+    };
+  }));
+});
+
+router.patch('/:channel/participants/:identity/rename', loadTarget, requireStaff, async (req, res) => {
+  const { identity } = req.params;
+  const name = cleanName(req.body?.name);
+  if (name.length < 2) return res.status(400).json({ error: 'نام باید حداقل ۲ حرف باشد.' });
+  await roomService().updateParticipant(roomName(req.channel), identity, undefined, undefined, name).catch(() => {});
+  if (identity.startsWith('student:')) {
+    const extId = identity.slice('student:'.length);
+    await RoomSession.updateOne({ channel: req.channel, externalUserId: extId }, { $set: { displayName: name } }).catch(() => {});
+  }
+  setParticipantMeta(req.channel, identity, { displayName: name });
+  res.json({ ok: true, identity, name });
 });
 
 const SOURCE_NAMES = Object.fromEntries(Object.entries(SOURCE).map(([name, value]) => [value, name]));
@@ -304,6 +383,14 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
   const { action, source } = req.body || {};
   if (action === 'grant' || action === 'revoke-source') {
     if (!REQUEST_KIND[source]) return res.status(400).json({ error: 'منبع نامعتبر است.' });
+    if (action === 'grant' && source === 'camera') {
+      const { plan } = await loadOrganizationPlan(req.target.organizationId);
+      const participants = await roomService().listParticipants(room).catch(() => []);
+      const activeCams = participants.filter((p) => p.identity !== identity && (p.tracks || []).some((t) => t.source === TrackSource.CAMERA)).length;
+      if (activeCams >= plan.maxConcurrentWebcams) {
+        return res.status(409).json({ error: `سقف وبکم‌های همزمان در پلن این سازمان (${plan.maxConcurrentWebcams} وبکم) تکمیل شده است.` });
+      }
+    }
     const names = await currentSources(room, identity);
     for (const n of (source === 'screen' ? ['screen', 'screen_audio'] : [source])) { if (action === 'grant') names.add(n); else names.delete(n); }
     await setSources(room, identity, names);
@@ -316,10 +403,20 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
     req.target.settings = { ...(req.target.settings || {}), presenters: [...list] };
     req.target.markModified('settings');
     await req.target.save();
-    await setSources(room, identity, on ? ALL_SOURCES : []);
+    const fallbackSources = req.target.settings?.allowAllMicrophones ? ['microphone'] : [];
+    await setSources(room, identity, on ? ALL_SOURCES : fallbackSources);
     await broadcast(req.channel, { type: 'presenters', list: [...list] });
+  } else if (action === 'board-writer') {
+    const on = Boolean(req.body.value);
+    const list = new Set(req.target.settings?.boardWriters || []);
+    if (on) list.add(identity); else list.delete(identity);
+    req.target.settings = { ...(req.target.settings || {}), boardWriters: [...list] };
+    req.target.markModified('settings');
+    await req.target.save();
+    await broadcast(req.channel, { type: 'board-writers', list: [...list] });
   } else if (action === 'revoke') {
-    await setSources(room, identity, []);
+    const fallbackSources = req.target.settings?.allowAllMicrophones ? ['microphone'] : [];
+    await setSources(room, identity, fallbackSources);
   } else if (action === 'kick') {
     await roomService().removeParticipant(room, identity);
   } else if (action === 'lower-hand') {
@@ -331,10 +428,12 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
 });
 
 // A student closes a source they were given -> the permission goes away until the host grants it again.
+// Presenters, staff, and global allow-all-microphones participants retain their permissions!
 router.post('/:channel/release', loadTarget, requireViewer, async (req, res) => {
   if (req.isStaff || req.isPresenter || !req.identity) return res.json({ ok: true, kept: true });
   const source = req.body?.source;
   if (!REQUEST_KIND[source]) return res.status(400).json({ error: 'منبع نامعتبر است.' });
+  if (source === 'microphone' && req.target.settings?.allowAllMicrophones) return res.json({ ok: true, kept: true });
   const names = await currentSources(roomName(req.channel), req.identity);
   for (const n of (source === 'screen' ? ['screen', 'screen_audio'] : [source])) names.delete(n);
   await setSources(roomName(req.channel), req.identity, names).catch(() => {});
@@ -366,6 +465,8 @@ const egress = () => new EgressClient(livekitUrl, livekitApiKey, livekitApiSecre
 const smallServer = require('os').cpus().length < 4;
 
 router.post('/:channel/recording/start', loadTarget, requireStaff, requireClass, async (req, res) => {
+  const { plan } = await loadOrganizationPlan(req.target.organizationId);
+  if (!plan.allowRecording) return res.status(403).json({ error: 'امکان ضبط کلاس در پلن این سازمان فعال نیست.' });
   if (await Recording.exists({ classSlug: req.channel, status: 'recording' })) return res.status(409).json({ error: 'ضبط از قبل در حال انجام است.' });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const relative = `${req.channel}/${stamp}.mp4`;

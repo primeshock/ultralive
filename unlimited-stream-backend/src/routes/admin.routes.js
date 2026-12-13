@@ -168,20 +168,50 @@ router.post('/channels/:channel/end-session', loadOwnedChannel, async (req, res)
   res.json({ ok: true });
 });
 
+function serializeAccess(target) {
+  const channel = target.slug || target.username;
+  const guestAccess = Boolean(target.guestAccess || target.accessMode === 'public' || (target.accessModes || []).includes('guest') || (target.accessModes || []).includes('public'));
+  return {
+    guestAccess,
+    requireGuestPhone: Boolean(target.requireGuestPhone),
+    allowGuestRename: target.allowGuestRename !== false,
+    showViewerCount: Boolean(target.showViewerCount),
+    mode: guestAccess ? 'public' : 'private',
+    classUrl: `${publicBaseUrl}/channel/${channel}`,
+    publicUrl: guestAccess ? `${publicBaseUrl}/channel/${channel}` : null,
+  };
+}
+
+router.get('/channels/:channel/access', loadOwnedChannel, async (req, res) => {
+  res.json(serializeAccess(req.targetChannel));
+});
+
 router.post('/channels/:channel/access', loadOwnedChannel, async (req, res) => {
-  const mode = req.body?.mode;
-  if (!['private', 'public'].includes(mode)) return res.status(400).json({ error: 'حالت دسترسی نامعتبر است.' });
-  if (mode === 'public' && (!req.targetChannel.publicAccessToken || req.body?.regenerate)) req.targetChannel.publicAccessToken = crypto.randomBytes(24).toString('hex');
-  req.targetChannel.accessMode = mode;
-  if (req.targetChannel.constructor?.modelName === 'Class') {
-    const modes = new Set(req.targetChannel.accessModes || []);
-    if (mode === 'public') modes.add('public');
-    else modes.delete('public');
-    if (!modes.size) modes.add('login');
-    req.targetChannel.accessModes = [...modes];
+  const body = req.body || {};
+  const target = req.targetChannel;
+  const nextGuest = typeof body.guestAccess === 'boolean'
+    ? body.guestAccess
+    : body.mode === 'public'
+      ? true
+      : body.mode === 'private'
+        ? false
+        : Boolean(target.guestAccess);
+
+  target.accessMode = nextGuest ? 'public' : 'private';
+  if (target.constructor?.modelName === 'Class') {
+    target.guestAccess = nextGuest;
+    target.visibility = nextGuest ? 'public' : 'private';
+    target.accessModes = nextGuest ? ['login', 'guest'] : ['login'];
+    if (typeof body.requireGuestPhone === 'boolean') target.requireGuestPhone = body.requireGuestPhone;
+    if (typeof body.allowGuestRename === 'boolean') target.allowGuestRename = body.allowGuestRename;
   }
-  await req.targetChannel.save();
-  res.json({ mode, publicUrl: mode === 'public' ? `${publicBaseUrl}/api/session/public/${req.targetChannel.publicAccessToken}` : null });
+  if (typeof body.showViewerCount === 'boolean') target.showViewerCount = body.showViewerCount;
+  if (nextGuest && (!target.publicAccessToken || body.regenerate)) {
+    target.publicAccessToken = crypto.randomBytes(24).toString('hex');
+  }
+  await target.save();
+  require('../controllers/stream.controller').clearChannelCache(target.slug || target.username);
+  res.json(serializeAccess(target));
 });
 
 router.post('/channels/:channel/thumbnail', loadOwnedChannel, thumbnailUpload.single('thumbnail'), uploadChannelThumbnail);

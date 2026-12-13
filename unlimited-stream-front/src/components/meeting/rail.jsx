@@ -97,25 +97,58 @@ export function CopyField({ label, value }) {
 }
 
 
-// Class access: who may enter and how (public link, temporary API link) + whether the head-count is shown.
+// Unified class access panel (synced with Main Admin Panel):
+// 2 clean modes — Members Only vs Guest Open (+ optional mandatory guest phone + guest self-rename toggle) + Class Link.
 export function AccessPanel({ channel, showViewerCount, viewerCount, onViewerCount, flash }) {
-  const [links, setLinks] = useState({ student: "", pub: "" });
+  const [state, setState] = useState({ guestAccess: false, requireGuestPhone: false, allowGuestRename: true, showViewerCount: Boolean(showViewerCount), classUrl: "" });
+  const [studentLink, setStudentLink] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showCount, setShowCount] = useState(Boolean(showViewerCount));
-  const guard = async (fn, ok) => { setBusy(true); try { await fn(); if (ok) flash(ok); } catch (e) { flash(e.message || "انجام نشد."); } finally { setBusy(false); } };
-  const access = (mode, regenerate, msg) => guard(async () => { const r = await api.setClassAccess(channel, mode, regenerate); setLinks((l) => ({ ...l, pub: mode === "public" ? r.publicUrl || "" : "" })); }, msg);
+
+  useEffect(() => {
+    let alive = true;
+    api.getClassAccess(channel).then((data) => { if (alive) setState(data); }).catch(() => {});
+    return () => { alive = false; };
+  }, [channel]);
+
+  const update = async (patch, msg) => {
+    setBusy(true);
+    try {
+      const next = await api.updateClassAccess(channel, patch);
+      setState(next);
+      if (typeof patch.showViewerCount === "boolean") onViewerCount?.(patch.showViewerCount);
+      if (msg) flash(msg);
+    } catch (e) {
+      flash(e.message || "ذخیره تنظیمات دسترسی انجام نشد.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const classUrl = state.classUrl || (typeof window !== "undefined" ? `${window.location.origin}/channel/${channel}` : `/channel/${channel}`);
+
   return (
-    <div className="space-y-1 p-1">
-      <Toggle checked={showCount} onChange={(v) => guard(async () => { await api.setViewerCount(channel, v); setShowCount(v); onViewerCount?.(v); })} label="نمایش تعداد حاضرین" />
-      <p className="flex items-center gap-1.5 px-2 pb-1 text-[11px] text-[var(--ink-3)]"><Users className="size-3.5" />حاضرین فعلی: {viewerCount || 0}</p>
-      <div className="grid grid-cols-2 gap-1.5">
-        <button disabled={busy} onClick={() => access("private", false, "کلاس فقط از سایت اصلی قابل ورود است.")} className={`text-center ${tile}`}>فقط سایت اصلی</button>
-        <button disabled={busy} onClick={() => access("public", false, "لینک همگانی آماده است.")} className={`text-center ${tile}`}>لینک همگانی</button>
-        <button disabled={busy} onClick={() => access("public", true, "لینک همگانی جدید ساخته شد.")} className={`text-center ${tile}`}>لینک همگانی جدید</button>
-        <button disabled={busy} onClick={() => guard(async () => { const r = await api.createTestLink(channel, "دانش‌آموز API"); setLinks((l) => ({ ...l, student: r.url })); }, "لینک موقت ساخته شد.")} className={`text-center ${tile}`}>لینک موقت API</button>
+    <div className="space-y-1.5 p-1">
+      <div className="grid grid-cols-2 gap-1.5 pb-1">
+        <button disabled={busy} onClick={() => update({ guestAccess: false }, "ورود مهمان بسته شد (فقط کاربران عضو).")} className={`rounded-lg px-2 py-2 text-center text-xs font-medium transition ${!state.guestAccess ? "bg-[var(--accent)] text-white" : tile}`}>فقط کاربران عضو</button>
+        <button disabled={busy} onClick={() => update({ guestAccess: true }, "ورود مهمان باز شد.")} className={`rounded-lg px-2 py-2 text-center text-xs font-medium transition ${state.guestAccess ? "bg-[var(--accent)] text-white" : tile}`}>ورود مهمان باز</button>
       </div>
-      {links.pub && <CopyField label="لینک همگانی" value={links.pub} />}
-      {links.student && <CopyField label="لینک موقت دانش‌آموز" value={links.student} />}
+
+      {state.guestAccess && (
+        <div className="space-y-1 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--s2)_35%,transparent)] p-1.5">
+          <Toggle checked={state.requireGuestPhone} onChange={(v) => update({ requireGuestPhone: v }, v ? "ثبت شماره موبایل برای مهمان اجباری شد." : "شماره موبایل مهمان اختیاری شد.")} label="الزام ثبت شماره موبایل مهمان" />
+          <Toggle checked={state.allowGuestRename} onChange={(v) => update({ allowGuestRename: v }, v ? "تغییر نام توسط مهمان فعال شد." : "تغییر نام توسط مهمان غیرفعال شد.")} label="اجازهٔ تغییر نام توسط مهمان" />
+          <CopyField label="لینک ورود مهمان / کلاس" value={classUrl} />
+        </div>
+      )}
+
+      {!state.guestAccess && <CopyField label="لینک کلاس (کاربران عضو)" value={classUrl} />}
+
+      <Toggle checked={state.showViewerCount} onChange={(v) => update({ showViewerCount: v })} label="نمایش تعداد حاضرین" />
+      <p className="flex items-center justify-between px-2 pb-1 text-[11px] text-[var(--ink-3)]">
+        <span className="flex items-center gap-1.5"><Users className="size-3.5" />حاضرین فعلی: {viewerCount || 0}</span>
+        <button disabled={busy} onClick={async () => { setBusy(true); try { const r = await api.createTestLink(channel, "کاربر موقت"); setStudentLink(r.url); flash("لینک موقت ساخته شد."); } catch (e) { flash(e.message || "ساخت لینک انجام نشد."); } finally { setBusy(false); } }} className="text-[var(--accent-ink)] hover:underline">لینک موقت API</button>
+      </p>
+      {studentLink && <CopyField label="لینک موقت API" value={studentLink} />}
     </div>
   );
 }
@@ -243,7 +276,7 @@ export function RecordControl({ rec, onAction }) {
 }
 
 /** Host actions in the top bar: class settings (incl. ending the class) and recording. */
-export function HeaderActions({ channel, settings, mode, onMode, onSettings, flash, endsAt, rec, onRec }) {
+export function HeaderActions({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, rec, onRec }) {
   const [open, toggle, close] = usePop();
   const end = async (minutes) => { try { await api.meetingEnd(channel, minutes); if (minutes) flash(`کلاس ${minutes} دقیقهٔ دیگر بسته می‌شود.`); } catch (e) { flash(e.message); } close(); };
   return (
@@ -252,9 +285,11 @@ export function HeaderActions({ channel, settings, mode, onMode, onSettings, fla
       <RecordControl rec={rec} onAction={onRec} />
       {open?.id === "set" && (
         <Pop anchor={open.rect} direction="down" title="تنظیمات کلاس" onClose={close}>
-          <div className="px-2 pb-2"><ModeSwitch className="flex w-full" channel={channel} mode={mode} onChange={onMode} /></div>
+          {studioAllowed && <div className="px-2 pb-2"><ModeSwitch className="flex w-full" channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onMode} /></div>}
           <Toggle checked={settings.showParticipantsToStudents} onChange={(v) => onSettings({ showParticipantsToStudents: v })} label="نمایش فهرست افراد به دانش‌آموز" />
           <Toggle checked={settings.studentsMayRaiseHand} onChange={(v) => onSettings({ studentsMayRaiseHand: v })} label="اجازهٔ بالا بردن دست" />
+          <Toggle checked={Boolean(settings.allowAllMicrophones)} onChange={(v) => onSettings({ allowAllMicrophones: v })} label="دسترسی همگانی میکروفون (همه)" />
+          <Toggle checked={Boolean(settings.roomLocked)} onChange={(v) => onSettings({ roomLocked: v })} label="قفل کردن کلاس (بستن ورود جدید)" />
           <div className="mt-3 px-1">
             <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>
             <button onClick={() => end(0)} className="w-full rounded-lg bg-rose-700/70 px-2 py-2 text-xs font-medium text-rose-50 transition hover:bg-rose-500">پایان جلسه</button>

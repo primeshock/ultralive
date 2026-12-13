@@ -79,8 +79,8 @@ export const api = {
   channel: (username) => apiFetch(`/api/streams/${username}`),
   sessionAccess: (channel) => apiFetch(`/api/session/access/${channel}`),
   publicGuest: (channel) => apiFetch(`/api/session/public-guest/${channel}`),
-  setPublicGuestName: (channel, name) => apiFetch(`/api/session/public-guest/${channel}`, { method: "POST", body: JSON.stringify({ name }) }),
-  guestJoin: (channel, phone) => apiFetch(`/api/session/guest/${channel}`, { method: "POST", body: JSON.stringify({ phone }) }),
+  setPublicGuestName: (channel, name) => apiFetch(`/api/session/guest-name/${channel}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  guestJoin: (channel, payload) => apiFetch(`/api/session/guest/${channel}`, { method: "POST", body: JSON.stringify(typeof payload === "string" ? { phone: payload } : payload) }),
 
   // --- Master panel (owner) ---
   createAdmin: (username, password) =>
@@ -125,6 +125,7 @@ export const api = {
 
   // --- Phase 3 management, backed by the Phase 2 class models ---
   phase2Classes: () => apiFetch("/api/classes"),
+  phase2Overview: () => apiFetch("/api/classes/overview"),
   createPhase2Class: (payload) => apiFetch("/api/classes", { method: "POST", body: JSON.stringify(payload) }),
   updatePhase2Class: (classId, payload) => apiFetch(`/api/classes/${classId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   deletePhase2Class: (classId) => apiFetch(`/api/classes/${classId}`, { method: "DELETE" }),
@@ -152,6 +153,8 @@ export const api = {
     apiFetch(`/api/admin/channels/${channel}/chat-enabled`, { method: "POST", body: JSON.stringify({ enabled }) }),
   clearChat: (channel) => apiFetch(`/api/admin/channels/${channel}/clear-chat`, { method: "POST" }),
   endSession: (channel) => apiFetch(`/api/admin/channels/${channel}/end-session`, { method: "POST" }),
+  getClassAccess: (channel) => apiFetch(`/api/admin/channels/${channel}/access`),
+  updateClassAccess: (channel, payload) => apiFetch(`/api/admin/channels/${channel}/access`, { method: "POST", body: JSON.stringify(payload) }),
   setClassAccess: (channel, mode, regenerate = false) => apiFetch(`/api/admin/channels/${channel}/access`, { method: "POST", body: JSON.stringify({ mode, regenerate }) }),
   classAccess: (channel) => apiFetch(`/api/session/access/${channel}`),
   uploadChannelThumbnail: (channel, file) => {
@@ -196,8 +199,13 @@ export const api = {
   classStudents: (classId) => apiFetch(`/api/organization/classes/${classId}/students`),
   assignStudentToClass: (classId, studentId) => apiFetch(`/api/organization/classes/${classId}/students`, { method: "POST", body: JSON.stringify({ studentId }) }),
   removeStudentFromClass: (classId, studentId) => apiFetch(`/api/organization/classes/${classId}/students/${studentId}`, { method: "DELETE" }),
+  assignGroupToClass: (classId, groupId) => apiFetch(`/api/organization/classes/${classId}/groups`, { method: "POST", body: JSON.stringify({ groupId }) }),
+  classStaff: (classId) => apiFetch(`/api/organization/classes/${classId}/staff`),
+  updateClassStaff: (classId, payload) => apiFetch(`/api/organization/classes/${classId}/staff`, { method: "PUT", body: JSON.stringify(payload) }),
   organizationSecurity: () => apiFetch("/api/organization/me/security"),
   updateOrganizationSecurity: (payload) => apiFetch("/api/organization/me/security", { method: "PATCH", body: JSON.stringify(payload) }),
+  organizationRecordings: () => apiFetch("/api/organization/recordings"),
+  deleteOrganizationRecording: (id) => apiFetch(`/api/organization/recordings/${id}`, { method: "DELETE" }),
   studentClasses: () => apiFetch("/api/student/classes"),
 
   // --- Polls / quizzes ---
@@ -244,6 +252,7 @@ export const api = {
   meetingCancelEnd: (channel) => apiFetch(`/api/meeting/${channel}/end`, { method: "DELETE" }),
   meetingParticipants: (channel) => apiFetch(`/api/meeting/${channel}/participants`),
   meetingParticipantAction: (channel, identity, payload) => apiFetch(`/api/meeting/${channel}/participants/${encodeURIComponent(identity)}`, { method: "POST", body: JSON.stringify(payload) }),
+  meetingRenameParticipant: (channel, identity, name) => apiFetch(`/api/meeting/${channel}/participants/${encodeURIComponent(identity)}/rename`, { method: "PATCH", body: JSON.stringify({ name }) }),
   meetingRequest: (channel, payload) => apiFetch(`/api/meeting/${channel}/request`, { method: "POST", body: JSON.stringify(payload) }),
   meetingMuteAll: (channel) => apiFetch(`/api/meeting/${channel}/mute-all`, { method: "POST" }),
   meetingFileVisibility: (channel, fileId, studentVisible) => apiFetch(`/api/meeting/${channel}/files/${fileId}`, { method: "PATCH", body: JSON.stringify({ studentVisible }) }),

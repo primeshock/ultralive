@@ -5,13 +5,14 @@ import { FolderOpen, MessageSquare, PanelRightClose, PanelRightOpen, PhoneOff, U
 import { LiveChat } from "@/components/live-chat";
 import { LiveKitPlayer } from "@/components/livekit-player";
 import { NetworkMonitor } from "@/components/network-monitor";
-import { api } from "@/lib/api";
+import { api, API_URL } from "@/lib/api";
 import { PanelBoundary } from "./boundary";
 import { ChatMenu } from "./chat-menu";
 import { ClassPoll } from "./class-poll";
 import { FilesPanel, Quality } from "./panels";
 import { HeaderActions, pollAnchor } from "./rail";
 import { EndCountdown, RoomHeader } from "./room-header";
+import { DeviceTestModal } from "./device-test-modal";
 import { StudentCallOverlay } from "./student-call";
 import { StudioRail } from "./studio-tools";
 import { StudioStudentList } from "./studio-student-list";
@@ -38,13 +39,16 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
   const [studioRoom, setStudioRoom] = useState(null);
   const [stats, setStats] = useState(null);
   const [monitorOpen, setMonitorOpen] = useState(false);
+  const [deviceTestOpen, setDeviceTestOpen] = useState(false);
   const roomRef = useRef(null);
 
   const flash = useCallback((text, ms = 4000) => { setNotice(text); setTimeout(() => setNotice(null), ms); }, []);
   const [rec, setRec, recAction] = useRecording(channel, flash);
 
+  const [studioAllowed, setStudioAllowed] = useState(Boolean(info.studioAllowed ?? true));
   const applyState = useCallback((state) => {
     setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand }));
+    if (typeof state.studioAllowed === "boolean") setStudioAllowed(state.studioAllowed);
     setFiles(state.files || []);
     setEndsAt(state.endsAt || null);
     setRec(state.recording ? { state: "recording", acc: 0, since: state.recordingSince ? Date.parse(state.recordingSince) : Date.now() } : { state: "idle", acc: 0, since: 0 });
@@ -103,8 +107,8 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
 
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
-      <RoomHeader guest={guest} title={info.streamTitle || info.displayName || "کلاس زنده"} organization={info.organization?.name} endsAt={endsAt} qualityNode={qualityNode} onLeave={() => { studioRoom?.disconnect(); onLeave?.(); }}>
-        {isStaff && <HeaderActions channel={channel} settings={settings} mode="studio" onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
+      <RoomHeader guest={guest} title={info.streamTitle || info.displayName || "کلاس زنده"} organization={info.organization?.name} organizationLogo={info.organization?.logoUrl ? (info.organization.logoUrl.startsWith("http") ? info.organization.logoUrl : `${API_URL}${info.organization.logoUrl}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onDeviceTest={() => setDeviceTestOpen(true)} onLeave={() => { studioRoom?.disconnect(); onLeave?.(); }}>
+        {isStaff && <HeaderActions channel={channel} settings={settings} mode="studio" studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
       </RoomHeader>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2 md:flex-row md:overflow-hidden md:pb-2">
@@ -125,9 +129,9 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
             <div className="min-h-0 flex-1 overflow-y-auto"><PanelBoundary key={tab}>
               {tab === "chat" && (
                 <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
+                  <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={info.viewerCount || 0} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
                   <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={info.chatEnabled}
-                    headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null}
-                    footerSlot={isStaff ? null : <ClassPoll variant="dock" channel={channel} isStaff={false} tick={pollTick} />} /></div>
+                    headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null} /></div>
                 </div>
               )}
               {tab === "files" && <FilesPanel channel={channel} files={files} isStaff={isStaff} canShare={false} onChanged={refresh} recordings={recordings} />}
@@ -158,11 +162,7 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
         )}
       </div>
 
-      {isStaff && pollOpen && pollPos && (
-        <div style={{ left: pollPos.left, top: pollPos.top, maxHeight: pollPos.maxHeight }} className="fixed z-30 overflow-y-auto max-md:inset-x-2 max-md:!left-2 max-md:!top-auto max-md:bottom-24">
-          <ClassPoll variant="float" channel={channel} isStaff audience={info.viewerCount || 0} tick={pollTick} onChange={() => publish({ type: "poll" })} />
-        </div>
-      )}
+      <DeviceTestModal open={deviceTestOpen} onClose={() => setDeviceTestOpen(false)} />
       {notice && <div className="pointer-events-none absolute inset-x-0 top-16 z-30 mx-auto w-fit max-w-[90vw] room-float rounded-2xl px-5 py-3 text-sm">{notice}</div>}
       {endsAt && !isStaff && <EndCountdown endsAt={endsAt} floating />}
     </div>

@@ -23,8 +23,9 @@ export default function ChannelPage({ params }) {
   const { user, loading: authLoading, setUser } = useAuth();
   const [channel, setChannel] = useState(null);
   const [accessAllowed, setAccessAllowed] = useState(null);
-  const [accessOptions, setAccessOptions] = useState({ loginAllowed: true, guestAllowed: false });
+  const [accessOptions, setAccessOptions] = useState({ loginAllowed: true, guestAllowed: false, guestAccess: false, requireGuestPhone: false, allowGuestRename: true });
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
+  const [guestNameInput, setGuestNameInput] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [accessError, setAccessError] = useState("");
   const [accessBusy, setAccessBusy] = useState(false);
@@ -127,7 +128,7 @@ export default function ChannelPage({ params }) {
     setAccessBusy(true);
     setAccessError("");
     try {
-      await api.guestJoin(username, guestPhone);
+      await api.guestJoin(username, { displayName: guestNameInput.trim(), phone: guestPhone.trim() });
       await refreshAccess();
     } catch (error) {
       setAccessError(error.message || "ورود مهمان انجام نشد.");
@@ -136,7 +137,41 @@ export default function ChannelPage({ params }) {
     }
   }
 
-  if (accessAllowed === false) return <div className="spatial-shell flex flex-1 items-center justify-center overflow-hidden px-4 py-10" data-appearance={appearance?.preset || "aurora"} style={{ "--background-darkness": `${(appearance?.backgroundDarkness ?? 52) / 100}`, "--glass-blur": `${appearance?.glassBlur ?? 22}px`, "--glass-opacity": `${(appearance?.glassOpacity ?? 62) / 100}`, "--glow-alpha": `${(appearance?.glowIntensity ?? 55) / 260}` }}><div className="relative w-full max-w-2xl"><div className="pointer-events-none absolute -inset-12 rounded-2xl bg-cyan-400/10 blur-3xl" /><div className="glass-float relative rounded-2xl p-6 sm:p-8"><div className="mb-7 text-center"><div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl border border-cyan-200/25 bg-cyan-300/10 text-[var(--accent-ink)] shadow-[0_0_40px_rgb(34_211_238_/_0.18)]"><Radio className="size-7" /></div><Badge className="mb-3 border-cyan-200/20 bg-cyan-300/10 text-[var(--accent-ink)] hover:bg-cyan-300/10">ورود به کلاس</Badge><h1 className="text-2xl font-bold text-white sm:text-3xl">آماده‌ای وارد کلاس بشی؟</h1><p className="mt-2 text-sm text-slate-300">یکی از روش‌های ورود فعال این کلاس را انتخاب کن.</p></div>{accessError && <p className="mb-4 rounded-lg border border-rose-300/30 bg-rose-400/10 p-3 text-sm text-rose-100">{accessError}</p>}{accessOptions.loginAllowed || accessOptions.guestAllowed ? <div className={`grid gap-4 ${accessOptions.loginAllowed && accessOptions.guestAllowed ? "md:grid-cols-2" : "max-w-md mx-auto"}`}>{accessOptions.loginAllowed && <form onSubmit={handleStudentLogin} className="space-y-3 rounded-2xl border border-[var(--line-strong)] bg-[var(--s2)] p-4 shadow-inner"><div><h2 className="font-semibold text-white">ورود دانش‌آموز</h2><p className="mt-1 text-xs text-slate-300">برای اعضای ثبت‌شده کلاس</p></div><input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/20" dir="ltr" placeholder="نام کاربری" value={loginForm.username} onChange={(event) => setLoginForm({ ...loginForm, username: event.target.value })} required /><input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/20" dir="ltr" type="password" placeholder="رمز عبور" value={loginForm.password} onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })} required /><Button className="w-full rounded-lg bg-cyan-300 text-slate-950 hover:bg-cyan-200" type="submit" disabled={accessBusy}>ورود دانش‌آموز</Button></form>}{accessOptions.guestAllowed && <form onSubmit={handleGuestJoin} className="space-y-3 rounded-2xl border border-fuchsia-200/20 bg-fuchsia-300/[0.08] p-4 shadow-inner shadow-fuchsia-200/5"><div><h2 className="font-semibold text-white">ورود مهمان</h2><p className="mt-1 text-xs text-slate-300">شماره موبایل ۱۱ رقمی الزامی است</p></div><input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-fuchsia-300/60 focus:ring-2 focus:ring-fuchsia-300/20" dir="ltr" inputMode="numeric" type="tel" pattern="09[0-9]{9}" placeholder="09123456789" value={guestPhone} onChange={(event) => setGuestPhone(event.target.value)} minLength={11} maxLength={11} required /><Button className="w-full rounded-lg border-fuchsia-200/30 text-fuchsia-100 hover:bg-fuchsia-300/15" variant="outline" type="submit" disabled={accessBusy}>ورود به‌عنوان مهمان</Button></form>}</div> : <p className="rounded-lg border border-[var(--line-strong)] bg-[var(--s1)] p-4 text-center text-sm text-slate-300">دسترسی این کلاس فقط از لینک اختصاصی یا API امکان‌پذیر است.</p>}</div></div></div>;
+  if (accessAllowed === false) return (
+    <div dir="rtl" className="spatial-shell flex flex-1 items-center justify-center overflow-hidden px-4 py-10" data-appearance={appearance?.preset || "aurora"} style={{ "--background-darkness": `${(appearance?.backgroundDarkness ?? 52) / 100}`, "--glass-blur": `${appearance?.glassBlur ?? 22}px`, "--glass-opacity": `${(appearance?.glassOpacity ?? 62) / 100}`, "--glow-alpha": `${(appearance?.glowIntensity ?? 55) / 260}` }}>
+      <div className="relative w-full max-w-2xl">
+        <div className="pointer-events-none absolute -inset-12 rounded-2xl bg-cyan-400/10 blur-3xl" />
+        <div className="glass-float relative rounded-2xl p-6 sm:p-8">
+          <div className="mb-7 text-center">
+            <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl border border-cyan-200/25 bg-cyan-300/10 text-[var(--accent-ink)] shadow-[0_0_40px_rgb(34_211_238_/_0.18)]"><Radio className="size-7" /></div>
+            <Badge className="mb-3 border-cyan-200/20 bg-cyan-300/10 text-[var(--accent-ink)] hover:bg-cyan-300/10">{accessOptions.organizationName || "Ultra Live"}</Badge>
+            <h1 className="text-2xl font-bold text-white sm:text-3xl">{accessOptions.classTitle || "ورود به کلاس"}</h1>
+            <p className="mt-2 text-sm text-slate-300">{accessOptions.guestAllowed ? "با حساب کاربری یا به‌عنوان مهمان وارد کلاس شوید." : "ورود به این کلاس فقط برای کاربران ثبت‌شده امکان‌پذیر است."}</p>
+          </div>
+          {accessOptions.roomLocked && <p className="mb-4 rounded-lg border border-amber-300/30 bg-amber-400/10 p-3 text-center text-sm text-amber-100">این کلاس در حال حاضر توسط مدیر قفل شده است و امکان ورود مهمان جدید وجود ندارد.</p>}
+          {accessError && <p className="mb-4 rounded-lg border border-rose-300/30 bg-rose-400/10 p-3 text-sm text-rose-100">{accessError}</p>}
+          <div className={`grid gap-4 ${accessOptions.guestAllowed ? "md:grid-cols-2" : "mx-auto max-w-md"}`}>
+            <form onSubmit={handleStudentLogin} className="space-y-3 rounded-2xl border border-[var(--line-strong)] bg-[var(--s2)] p-4 shadow-inner">
+              <div><h2 className="font-semibold text-white">ورود با حساب کاربری</h2><p className="mt-1 text-xs text-slate-300">برای دانش‌آموزان و مدیران ثبت‌شده</p></div>
+              <input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/20" dir="ltr" placeholder="نام کاربری" value={loginForm.username} onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })} required />
+              <input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/20" dir="ltr" type="password" placeholder="رمز عبور" value={loginForm.password} onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })} required />
+              <Button className="w-full rounded-lg bg-cyan-300 text-slate-950 hover:bg-cyan-200" type="submit" disabled={accessBusy}>ورود به کلاس</Button>
+            </form>
+            {accessOptions.guestAllowed && (
+              <form onSubmit={handleGuestJoin} className="space-y-3 rounded-2xl border border-fuchsia-200/20 bg-fuchsia-300/[0.08] p-4 shadow-inner shadow-fuchsia-200/5">
+                <div><h2 className="font-semibold text-white">ورود مهمان</h2><p className="mt-1 text-xs text-slate-300">{accessOptions.requireGuestPhone ? "نام شما در کلاس نمایش داده می‌شود و شماره فقط نزد مدیر ثبت می‌شود." : "نام نمایشی خود را برای ورود به کلاس بنویسید."}</p></div>
+                <input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-fuchsia-300/60 focus:ring-2 focus:ring-fuchsia-300/20" placeholder="نام و نام خانوادگی" value={guestNameInput} onChange={(e) => setGuestNameInput(e.target.value)} minLength={2} maxLength={40} required />
+                {accessOptions.requireGuestPhone && (
+                  <input className="h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-3 text-sm text-white outline-none transition placeholder:text-slate-400 focus:border-fuchsia-300/60 focus:ring-2 focus:ring-fuchsia-300/20" dir="ltr" inputMode="numeric" type="tel" pattern="09[0-9]{9}" placeholder="09123456789" value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} minLength={11} maxLength={11} required />
+                )}
+                <Button className="w-full rounded-lg border-fuchsia-200/30 text-fuchsia-100 hover:bg-fuchsia-300/15" variant="outline" type="submit" disabled={accessBusy}>ورود به‌عنوان مهمان</Button>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   if (notFound) {
     return (
@@ -207,13 +242,16 @@ export default function ChannelPage({ params }) {
         <MeetingRoom
           channel={username}
           access={{ showViewerCount: channel.showViewerCount, viewerCount: channel.viewerCount }}
-          guest={guestInfo?.guest ? { name: guestInfo.name, onRename: async (name) => { await api.setPublicGuestName(username, name); window.location.reload(); } } : null}
+          guest={guestInfo?.guest ? { name: guestInfo.name, canRename: guestInfo.allowGuestRename !== false, onRename: async (name) => { const r = await api.setPublicGuestName(username, name); setGuestInfo((cur) => ({ ...cur, name: r.name })); } } : null}
           mode={channel.mode}
+          studioAllowed={Boolean(channel.studioAllowed)}
+          maxConcurrentWebcams={channel.maxConcurrentWebcams}
           appearance={appearance?.preset}
           appearanceStyle={appearanceStyle}
           onModeChange={(mode) => setChannel((current) => ({ ...current, mode }))}
           title={channel.streamTitle || channel.displayName}
           organization={channel.organization?.name}
+          organizationLogo={channel.organization?.logoUrl || ""}
           isStaff={Boolean(canManageClass)}
           chatEnabled={channel.chatEnabled}
           chatMode={channel.chatMode}
@@ -230,7 +268,7 @@ export default function ChannelPage({ params }) {
       <div className="fixed inset-0 z-50">
         <StudioRoom
           channel={username}
-          guest={guestInfo?.guest ? { name: guestInfo.name, onRename: async (name) => { await api.setPublicGuestName(username, name); window.location.reload(); } } : null}
+          guest={guestInfo?.guest ? { name: guestInfo.name, canRename: guestInfo.allowGuestRename !== false, onRename: async (name) => { const r = await api.setPublicGuestName(username, name); setGuestInfo((cur) => ({ ...cur, name: r.name })); } } : null}
           info={channel}
           isStaff={Boolean(canManageClass)}
           useLiveKit={useLiveKit}

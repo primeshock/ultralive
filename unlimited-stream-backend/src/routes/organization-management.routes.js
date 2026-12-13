@@ -9,9 +9,12 @@ const StudentGroup = require('../models/StudentGroup');
 const Class = require('../models/Class');
 const ClassEnrollment = require('../models/ClassEnrollment');
 const Organization = require('../models/Organization');
+const Recording = require('../models/Recording');
+const { recordingsDir } = require('../config/env');
 const { hashPassword, comparePassword } = require('../utils/password');
 const { generateStreamKey } = require('../utils/streamKey');
 const { isSuperOwner } = require('../utils/organizationScope');
+const { assertOrganizationActive, getEffectivePlan, isOrganizationExpired } = require('../utils/orgPlan');
 const { logoUpload, isPng } = require('../utils/upload');
 const fs = require('fs/promises');
 const path = require('path');
@@ -60,8 +63,10 @@ function serializeAdmin(admin) {
 function serializeStudent(student) {
   return {
     id: student._id,
+    userId: student.userId?._id || student.userId || null,
     externalId: student.externalId,
     name: student.name,
+    phone: student.phone || '',
     username: student.userId?.username || student.username,
     status: student.status,
     organizationId: student.organizationId,
@@ -98,9 +103,20 @@ async function loadClass(req, res) {
 router.get('/settings', async (req, res) => {
   const organizationId = requireOrganization(req, res);
   if (!organizationId) return;
-  const organization = await Organization.findById(organizationId).select('name slug status logoVersion classAppearance guestAccessDefault');
+  const [organization, studentCount, classCount, adminCount] = await Promise.all([
+    Organization.findById(organizationId).select('name brandName slug status logoVersion classAppearance guestAccessDefault plan'),
+    Student.countDocuments({ organizationId }),
+    Class.countDocuments({ organizationId }),
+    User.countDocuments({ organizationId, role: { $in: ADMIN_ROLES } }),
+  ]);
   if (!organization) return res.status(404).json({ error: 'سازمان پیدا نشد.' });
-  res.json({ organization, logoUrl: organization.logoVersion ? `/api/organization-logos/${organization._id}.png?v=${organization.logoVersion}` : null });
+  const plan = getEffectivePlan(organization);
+  res.json({
+    organization: { ...organization.toObject(), plan, expired: isOrganizationExpired(organization) },
+    plan,
+    usage: { students: studentCount, classes: classCount, admins: adminCount },
+    logoUrl: organization.logoVersion ? `/api/organization-logos/${organization._id}.png?v=${organization.logoVersion}` : null,
+  });
 });
 
 router.patch('/settings', async (req, res) => {
@@ -108,6 +124,7 @@ router.patch('/settings', async (req, res) => {
   if (!organizationId) return;
   const organization = await Organization.findById(organizationId);
   if (!organization) return res.status(404).json({ error: 'سازمان پیدا نشد.' });
+  if (req.body?.brandName !== undefined) organization.brandName = String(req.body.brandName || '').trim().slice(0, 120);
   if (req.body?.classAppearance !== undefined) organization.classAppearance = cleanAppearance(req.body.classAppearance);
   if (typeof req.body?.guestAccessDefault === 'boolean') organization.guestAccessDefault = req.body.guestAccessDefault;
   await organization.save();
@@ -194,16 +211,22 @@ router.get('/students', async (req, res) => {
 router.post('/students', async (req, res) => {
   const organizationId = requireOrganization(req, res);
   if (!organizationId || !canManageStudents(req)) return;
+  const { plan } = await assertOrganizationActive(organizationId);
+  const currentCount = await Student.countDocuments({ organizationId });
+  if (currentCount >= plan.maxStudents) {
+    return res.status(403).json({ error: `سقف مجاز تعریف دانش‌آموز در پلن این سازمان (${plan.maxStudents} نفر) تکمیل شده است.` });
+  }
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = req.body?.password;
   const externalId = String(req.body?.externalId || username).trim();
   const name = String(req.body?.name || username).trim();
+  const phone = String(req.body?.phone || '').trim().slice(0, 24);
   if (!USERNAME_RE.test(username) || typeof password !== 'string' || password.length < 8 || !externalId || !name) return res.status(400).json({ error: 'نام کاربری، نام، شناسه و رمز معتبر لازم است.' });
   if (await User.findOne({ username })) return res.status(409).json({ error: 'این یوزرنیم قبلاً استفاده شده است.' });
   if (await Student.findOne({ externalId, organizationId })) return res.status(409).json({ error: 'این شناسه دانش‌آموز قبلاً استفاده شده است.' });
   const user = await User.create({ username, passwordHash: await hashPassword(password), streamKey: generateStreamKey(), displayName: name, role: 'STUDENT', organizationId });
   try {
-    const student = await Student.create({ externalId, name, userId: user._id, organizationId });
+    const student = await Student.create({ externalId, name, phone, userId: user._id, organizationId });
     await student.populate('userId', 'username status');
     res.status(201).json(serializeStudent(student));
   } catch (error) {
@@ -218,6 +241,7 @@ router.patch('/students/:id', async (req, res) => {
   if (!student) return;
   const user = student.userId;
   if (req.body?.name !== undefined) { student.name = String(req.body.name).trim().slice(0, 160); if (user) user.displayName = student.name; }
+  if (req.body?.phone !== undefined) { student.phone = String(req.body.phone).trim().slice(0, 24); }
   if (req.body?.externalId !== undefined) {
     const externalId = String(req.body.externalId).trim();
     if (!externalId) return res.status(400).json({ error: 'شناسه دانش‌آموز لازم است.' });
@@ -264,9 +288,98 @@ router.post('/groups/:id/students', async (req, res) => {
 });
 router.delete('/groups/:id/students/:studentId', async (req, res) => { const group = await loadGroup(req, res); if (!group) return; await StudentGroup.updateOne({ _id: group._id }, { $pull: { studentIds: req.params.studentId } }); res.json({ ok: true }); });
 
-router.get('/classes/:classId/students', async (req, res) => { const classDoc = await loadClass(req, res); if (!classDoc) return; const enrollments = await ClassEnrollment.find({ classId: classDoc._id, organizationId: classDoc.organizationId }).populate('studentId', 'name externalId status').sort({ createdAt: -1 }); res.json(enrollments); });
-router.post('/classes/:classId/students', async (req, res) => { const classDoc = await loadClass(req, res); if (!classDoc) return; const student = await Student.findOne({ _id: req.body?.studentId, organizationId: classDoc.organizationId }); if (!student) return res.status(404).json({ error: 'دانش‌آموز پیدا نشد.' }); try { const enrollment = await ClassEnrollment.create({ classId: classDoc._id, studentId: student._id, organizationId: classDoc.organizationId, assignedBy: req.user._id }); await enrollment.populate('studentId', 'name externalId status'); res.status(201).json(enrollment); } catch (error) { if (error.code === 11000) return res.status(409).json({ error: 'دانش‌آموز قبلاً به کلاس دسترسی دارد.' }); throw error; } });
+router.get('/classes/:classId/students', async (req, res) => { const classDoc = await loadClass(req, res); if (!classDoc) return; const enrollments = await ClassEnrollment.find({ classId: classDoc._id, organizationId: classDoc.organizationId }).populate('studentId', 'name externalId phone status userId').sort({ createdAt: -1 }); res.json(enrollments); });
+router.post('/classes/:classId/students', async (req, res) => { const classDoc = await loadClass(req, res); if (!classDoc) return; const student = await Student.findOne({ _id: req.body?.studentId, organizationId: classDoc.organizationId }); if (!student) return res.status(404).json({ error: 'دانش‌آموز پیدا نشد.' }); try { const enrollment = await ClassEnrollment.create({ classId: classDoc._id, studentId: student._id, organizationId: classDoc.organizationId, assignedBy: req.user._id }); await enrollment.populate('studentId', 'name externalId phone status userId'); res.status(201).json(enrollment); } catch (error) { if (error.code === 11000) return res.status(409).json({ error: 'دانش‌آموز قبلاً به کلاس دسترسی دارد.' }); throw error; } });
 router.delete('/classes/:classId/students/:studentId', async (req, res) => { const classDoc = await loadClass(req, res); if (!classDoc) return; await ClassEnrollment.deleteOne({ classId: classDoc._id, studentId: req.params.studentId, organizationId: classDoc.organizationId }); res.json({ ok: true }); });
+
+router.post('/classes/:classId/groups', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  const group = await StudentGroup.findOne({ _id: req.body?.groupId, organizationId: classDoc.organizationId });
+  if (!group) return res.status(404).json({ error: 'گروه پیدا نشد.' });
+  let added = 0;
+  for (const studentId of group.studentIds || []) {
+    try {
+      await ClassEnrollment.create({ classId: classDoc._id, studentId, organizationId: classDoc.organizationId, assignedBy: req.user._id });
+      added += 1;
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+    }
+  }
+  res.json({ ok: true, added });
+});
+
+router.get('/classes/:classId/staff', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  const [admins, presenters] = await Promise.all([
+    User.find({ _id: { $in: classDoc.adminIds || [] }, organizationId: classDoc.organizationId }).select('username displayName role status'),
+    User.find({ _id: { $in: classDoc.presenterUserIds || [] }, organizationId: classDoc.organizationId }).select('username displayName role status'),
+  ]);
+  res.json({
+    adminIds: (classDoc.adminIds || []).map(String),
+    presenterUserIds: (classDoc.presenterUserIds || []).map(String),
+    admins: admins.map(serializeAdmin),
+    presenters: presenters.map(serializeAdmin),
+  });
+});
+
+router.put('/classes/:classId/staff', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  if (!['ORGANIZATION_OWNER', 'ADMIN_L1', 'SUPER_OWNER'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'فقط مالک سازمان یا مدیر سطح اول می‌تواند مدیران و ارائه‌دهندگان کلاس را تعیین کند.' });
+  }
+  if (Array.isArray(req.body?.adminIds)) {
+    const validIds = req.body.adminIds.filter((id) => mongoose.isValidObjectId(id));
+    const found = await User.find({ _id: { $in: validIds }, organizationId: classDoc.organizationId, role: { $in: ADMIN_ROLES } }).select('_id');
+    classDoc.adminIds = found.map((u) => u._id);
+  }
+  if (Array.isArray(req.body?.presenterUserIds)) {
+    const validIds = req.body.presenterUserIds.filter((id) => mongoose.isValidObjectId(id));
+    const found = await User.find({ _id: { $in: validIds }, organizationId: classDoc.organizationId }).select('_id');
+    classDoc.presenterUserIds = found.map((u) => u._id);
+    const existingPresenters = new Set((classDoc.settings?.presenters || []).filter((id) => !String(id).startsWith('student:user-')));
+    for (const u of found) existingPresenters.add(`student:user-${u._id}`);
+    classDoc.settings = { ...(classDoc.settings || {}), presenters: [...existingPresenters] };
+    classDoc.markModified('settings');
+  }
+  await classDoc.save();
+  res.json({
+    adminIds: (classDoc.adminIds || []).map(String),
+    presenterUserIds: (classDoc.presenterUserIds || []).map(String),
+  });
+});
+
+router.get('/recordings', async (req, res) => {
+  const organizationId = requireOrganization(req, res);
+  if (!organizationId) return;
+  const [classes, recordings] = await Promise.all([
+    Class.find({ organizationId }).select('slug title').lean(),
+    Recording.find({ organizationId }).sort({ startedAt: -1 }).limit(100).lean(),
+  ]);
+  const titleBySlug = Object.fromEntries(classes.map((c) => [c.slug, c.title]));
+  res.json(recordings.map((r) => ({
+    id: r._id,
+    classSlug: r.classSlug,
+    classTitle: titleBySlug[r.classSlug] || r.classSlug,
+    status: r.status,
+    size: r.size || 0,
+    durationSeconds: r.durationSeconds || 0,
+    startedAt: r.startedAt,
+    endedAt: r.endedAt,
+    url: r.status === 'ready' ? `/api/meeting/${r.classSlug}/recordings/${r._id}` : null,
+  })));
+});
+
+router.delete('/recordings/:id', async (req, res) => {
+  const organizationId = requireOrganization(req, res);
+  if (!organizationId || !mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'ضبط پیدا نشد.' });
+  const rec = await Recording.findOneAndDelete({ _id: req.params.id, organizationId });
+  if (!rec) return res.status(404).json({ error: 'ضبط پیدا نشد.' });
+  if (rec.file) fs.unlink(path.join(recordingsDir, rec.file)).catch(() => {});
+  res.json({ ok: true });
+});
 
 router.get('/me/security', (req, res) => res.json({ username: req.user.username }));
 router.patch('/me/security', async (req, res) => { const { currentPassword, password, username } = req.body || {}; if (username === undefined && password === undefined) return res.status(400).json({ error: 'تغییری برای ذخیره وجود ندارد.' }); if (password !== undefined) { if (!(await comparePassword(String(currentPassword || ''), req.user.passwordHash))) return res.status(401).json({ error: 'رمز فعلی نادرست است.' }); if (typeof password !== 'string' || password.length < 8) return res.status(400).json({ error: 'رمز جدید حداقل ۸ کاراکتر لازم است.' }); req.user.passwordHash = await hashPassword(password); } if (username !== undefined) { const next = String(username).trim().toLowerCase(); if (!USERNAME_RE.test(next)) return res.status(400).json({ error: 'یوزرنیم نامعتبر است.' }); if (await User.findOne({ username: next, _id: { $ne: req.user._id } })) return res.status(409).json({ error: 'این یوزرنیم قبلاً استفاده شده است.' }); req.user.username = next; } await req.user.save(); res.json({ username: req.user.username, role: req.user.role }); });
