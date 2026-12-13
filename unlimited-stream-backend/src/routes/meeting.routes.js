@@ -430,6 +430,7 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
   } else if (action === 'kick') {
     await roomService().removeParticipant(room, identity);
   } else if (action === 'lower-hand') {
+    await roomService().updateParticipant(room, identity, { attributes: { hand: '0', handAt: '0' } }).catch(() => {});
     await broadcast(req.channel, { type: 'lower-hand' }, [identity]);
   } else {
     return res.status(400).json({ error: 'عملیات نامعتبر است.' });
@@ -466,6 +467,22 @@ router.post('/:channel/mute-all', loadTarget, requireStaff, async (req, res) => 
     for (const track of p.tracks || []) if (!track.muted && track.source !== TrackSource.SCREEN_SHARE) await svc.mutePublishedTrack(room, p.identity, track.sid, true).catch(() => {});
   }
   res.json({ ok: true });
+});
+
+router.post('/:channel/lower-all-hands', loadTarget, requireStaff, async (req, res) => {
+  const room = roomName(req.channel);
+  const svc = roomService();
+  const list = await svc.listParticipants(room).catch(() => []);
+  const raised = list.filter((p) => p.attributes?.hand === '1');
+  const ids = [];
+  for (const p of raised) {
+    ids.push(p.identity);
+    await svc.updateParticipant(room, p.identity, { attributes: { hand: '0', handAt: '0' } }).catch(() => {});
+  }
+  if (ids.length) {
+    await broadcast(req.channel, { type: 'lower-hand' }, ids);
+  }
+  res.json({ ok: true, count: ids.length });
 });
 
 // ---- recording (LiveKit Egress, room composite -> MP4 on disk) ----

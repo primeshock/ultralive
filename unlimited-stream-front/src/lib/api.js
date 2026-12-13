@@ -256,6 +256,7 @@ export const api = {
   meetingRenameParticipant: (channel, identity, name) => apiFetch(`/api/meeting/${channel}/participants/${encodeURIComponent(identity)}/rename`, { method: "PATCH", body: JSON.stringify({ name }) }),
   meetingRequest: (channel, payload) => apiFetch(`/api/meeting/${channel}/request`, { method: "POST", body: JSON.stringify(payload) }),
   meetingMuteAll: (channel) => apiFetch(`/api/meeting/${channel}/mute-all`, { method: "POST" }),
+  meetingLowerAllHands: (channel) => apiFetch(`/api/meeting/${channel}/lower-all-hands`, { method: "POST" }),
   meetingFileVisibility: (channel, fileId, studentVisible) => apiFetch(`/api/meeting/${channel}/files/${fileId}`, { method: "PATCH", body: JSON.stringify({ studentVisible }) }),
   meetingDeleteFile: (channel, fileId) => apiFetch(`/api/meeting/${channel}/files/${fileId}`, { method: "DELETE" }),
   meetingUpload: async (channel, file) => {

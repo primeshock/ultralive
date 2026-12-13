@@ -486,7 +486,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
                 </div>
               )}
               {tab === "files" && <FilesPanel channel={channel} files={files} sharedId={stage.content?.id} isStaff={canControl} onChanged={refresh} onShare={(fileId) => updateStage({ fileId })} recordings={recordings} />}
-              {tab === "people" && <ParticipantsPanel channel={channel} rows={rows} isStaff={isStaff} hiddenForStudents={hidePeople} onChanged={() => {}} onMuteAll={() => flash("میکروفون همه بی‌صدا شد.")} />}
+              {tab === "people" && <ParticipantsPanel channel={channel} rows={rows} isStaff={isStaff} hiddenForStudents={hidePeople} onChanged={() => {}} onLowerAllHands={() => flash("دست همهٔ شرکت‌کنندگان پایین آورده شد.")} />}
             </PanelBoundary></div>
           </aside>
           </div>
