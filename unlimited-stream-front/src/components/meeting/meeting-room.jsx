@@ -324,9 +324,9 @@ function MeetingView({ channel, guest, access, title, organization, organization
       setServerMeta(Object.fromEntries(list.map((item) => [item.identity, item])));
     }).catch(() => {});
     loadMeta();
-    const id = setInterval(loadMeta, 5000);
+    const id = setInterval(loadMeta, 12000);
     return () => { alive = false; clearInterval(id); };
-  }, [isStaff, tab, channel]);
+  }, [isStaff, tab, channel, participants.length]);
 
   const rows = participants.map((p) => {
     const meta = serverMeta[p.identity] || {};
@@ -525,18 +525,20 @@ function MeetingView({ channel, guest, access, title, organization, organization
               </nav>
               <button title="بستن پنل" aria-label="بستن پنل" onClick={() => setSide("hidden")} className="grid size-7 place-items-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--s2)]"><PanelRightClose className="size-3.5" /></button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto"><PanelBoundary key={tab}>
-              {tab === "chat" && (
-                <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
-                  <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
-                  <RaisedHandsDock channel={channel} rows={rows} isStaff={isStaff} onLowerAllHands={() => flash("دست همهٔ شرکت‌کنندگان پایین آورده شد.")} />
-                  <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
-                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} reactionsEnabled={settings.reactionsEnabled !== false} onEnabled={setChatOn} onMode={setChatMode} onReactions={(v) => updateSettings({ reactionsEnabled: v })} flash={flash} /> : null}
-                      reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} reactions={reactions} /> : null} /></div>
-                </div>
-              )}
-              {tab === "files" && <FilesPanel channel={channel} files={files} sharedId={stage.content?.id} isStaff={canControl} onChanged={refresh} onShare={(fileId) => updateStage({ fileId })} recordings={recordings} />}
-              {tab === "people" && <ParticipantsPanel channel={channel} rows={rows} isStaff={isStaff} hiddenForStudents={hidePeople} onChanged={() => {}} onLowerAllHands={() => flash("دست همهٔ شرکت‌کنندگان پایین آورده شد.")} />}
+            <div className="min-h-0 flex-1 overflow-y-auto"><PanelBoundary>
+              <div className={tab === "chat" ? "flex h-full min-h-[260px] flex-col gap-2 p-1.5" : "hidden"}>
+                <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
+                <RaisedHandsDock channel={channel} rows={rows} isStaff={isStaff} onLowerAllHands={() => flash("دست همهٔ شرکت‌کنندگان پایین آورده شد.")} />
+                <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
+                    headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} reactionsEnabled={settings.reactionsEnabled !== false} onEnabled={setChatOn} onMode={setChatMode} onReactions={(v) => updateSettings({ reactionsEnabled: v })} flash={flash} /> : null}
+                    reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} reactions={reactions} /> : null} /></div>
+              </div>
+              <div className={tab === "people" ? "block" : "hidden"}>
+                <ParticipantsPanel channel={channel} rows={rows} isStaff={isStaff} hiddenForStudents={hidePeople} onChanged={() => {}} onLowerAllHands={() => flash("دست همهٔ شرکت‌کنندگان پایین آورده شد.")} />
+              </div>
+              <div className={tab === "files" ? "block" : "hidden"}>
+                <FilesPanel channel={channel} files={files} sharedId={stage.content?.id} isStaff={canControl} onChanged={refresh} onShare={(fileId) => updateStage({ fileId })} recordings={recordings} />
+              </div>
             </PanelBoundary></div>
           </aside>
           </div>

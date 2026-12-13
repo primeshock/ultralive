@@ -134,6 +134,7 @@ function Creator({ channel, onDone, onCancel }) {
  */
 export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, variant = "top-dock", forceOpen = false }) {
   const [poll, setPoll] = useState(null);
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [creating, setCreating] = useState(false);
   const [dismissed, setDismissed] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -152,13 +153,15 @@ export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, 
         const active = await api.activePoll(channel);
         if (alive.current) setPoll(normalize(active, null));
       }
+      if (alive.current) setLoadedOnce(true);
     } catch { /* keep the last known poll on a network blip */ }
   }, [channel, isStaff]);
 
   useEffect(() => {
     alive.current = true;
     const kick = setTimeout(load, 0);
-    const id = setInterval(load, isStaff ? 2500 : 8000);
+    // LiveKit `tick` triggers immediate reloads on every vote/action; keep background polling light.
+    const id = setInterval(load, isStaff ? 7000 : 15000);
     return () => { alive.current = false; clearTimeout(kick); clearInterval(id); };
   }, [load, isStaff, tick]);
 
@@ -181,7 +184,7 @@ export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, 
   }
 
   if (!poll) {
-    if (!isStaff || (variant === "top-dock" && !forceOpen)) return null;
+    if (!loadedOnce || !isStaff || (variant === "top-dock" && !forceOpen)) return null;
     return (
       <div className={`${shellCls} flex items-center justify-between gap-2`} style={LIQUID_GLASS_STYLE}>
         <span className="flex items-center gap-1.5 text-xs text-slate-200"><BarChart3 className="size-3.5 text-sky-300" />نظرسنجی فعالی نیست</span>

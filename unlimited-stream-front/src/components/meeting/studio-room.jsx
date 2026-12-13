@@ -126,16 +126,20 @@ export function StudioRoom({ channel, guest, info, isStaff, useLiveKit, livekitS
               </nav>
               <button title="بستن پنل" aria-label="بستن پنل" onClick={() => setSide("hidden")} className="grid size-7 place-items-center rounded-lg text-[var(--ink-2)] hover:bg-[var(--s2)]"><PanelRightClose className="size-3.5" /></button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto"><PanelBoundary key={tab}>
-              {tab === "chat" && (
-                <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
-                  <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={info.viewerCount || 0} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
-                  <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={info.chatEnabled}
-                    headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null} /></div>
+            <div className="min-h-0 flex-1 overflow-y-auto"><PanelBoundary>
+              <div className={tab === "chat" ? "flex h-full min-h-[260px] flex-col gap-2 p-1.5" : "hidden"}>
+                <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={info.viewerCount || 0} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
+                <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={info.chatEnabled}
+                  headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null} /></div>
+              </div>
+              {isStaff && (
+                <div className={tab === "people" ? "block" : "hidden"}>
+                  <StudioStudentList channel={channel} embedded />
                 </div>
               )}
-              {tab === "files" && <FilesPanel channel={channel} files={files} isStaff={isStaff} canShare={false} onChanged={refresh} recordings={recordings} />}
-              {tab === "people" && isStaff && <StudioStudentList channel={channel} embedded />}
+              <div className={tab === "files" ? "block" : "hidden"}>
+                <FilesPanel channel={channel} files={files} isStaff={isStaff} canShare={false} onChanged={refresh} recordings={recordings} />
+              </div>
             </PanelBoundary></div>
           </aside>
         )}
