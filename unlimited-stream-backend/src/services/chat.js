@@ -85,7 +85,19 @@ function initChat(httpServer) {
       const target = await findStreamTarget(room);
       if (!target) { socket.emit('chat:error', { message: 'کلاس پیدا نشد.' }); return; }
 
-      if (socket.data.username && ['STUDENT', 'student'].includes(socket.data.role)) {
+      // Explicit per-channel room_session_<channel> (e.g. Guest join) always takes precedence over global staff auth.
+      let explicitRoomAccess = null;
+      if (socket.data.cookies?.[`room_session_${room}`]) {
+        try {
+          explicitRoomAccess = await checkStudentAccess(room, socket.data.cookies || {});
+        } catch { /* stale/invalid room session */ }
+      }
+
+      if (explicitRoomAccess) {
+        socket.data.studentId = explicitRoomAccess.externalUserId;
+        socket.data.displayName = explicitRoomAccess.displayName || explicitRoomAccess.externalUserId;
+        socket.data.participantType = explicitRoomAccess.externalUserId.startsWith('guest-') ? 'guest' : 'student';
+      } else if (socket.data.username && ['STUDENT', 'student'].includes(socket.data.role)) {
         const student = await Student.findOne({ userId: socket.data.userId, organizationId: target.organizationId, status: 'ACTIVE' }).select('_id externalId name');
         const enrolled = target.constructor?.modelName === 'Class' && student && await ClassEnrollment.exists({ classId: target._id, studentId: student._id, organizationId: target.organizationId });
         if (!enrolled) { socket.emit('chat:error', { message: 'به چت این کلاس دسترسی ندارید.' }); return; }
@@ -104,7 +116,7 @@ function initChat(httpServer) {
       // before. Otherwise this must be a student with a valid room-session
       // cookie scoped to exactly this channel — checked fresh on every join
       // so a mid-class ban takes effect immediately, not just on next login.
-      if (!socket.data.username) {
+      if (!explicitRoomAccess && !socket.data.username) {
         try {
           const access = await checkStudentAccess(room, socket.data.cookies || {});
           socket.data.studentId = access.externalUserId; // internal identity key

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, LogIn, LogOut, Plus, RefreshCw, Settings2, X } from "lucide-react";
+import { Building2, LogIn, LogOut, Plus, RefreshCw, Settings2, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -71,6 +71,7 @@ function PlanFields({ plan, onChange }) {
 
 export function OrganizationManagement({ activeOrganization, onContextChange }) {
   const [organizations, setOrganizations] = useState([]);
+  const [legacyClasses, setLegacyClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -83,11 +84,28 @@ export function OrganizationManagement({ activeOrganization, onContextChange }) 
     setLoading(true);
     setError("");
     try {
-      setOrganizations(await api.organizations());
+      const [orgs, classes] = await Promise.all([
+        api.organizations(),
+        api.phase2Classes().catch(() => []),
+      ]);
+      setOrganizations(orgs);
+      setLegacyClasses(Array.isArray(classes) ? classes.filter((c) => !c.organizationId) : []);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function deleteLegacyClass(item) {
+    if (!window.confirm(`کلاس قدیمی «${item.title || item.slug}» به‌طور کامل حذف شود؟`)) return;
+    setError("");
+    try {
+      await api.deletePhase2Class(item.id || item._id || item.slug);
+      setLegacyClasses((cur) => cur.filter((c) => (c.id || c._id) !== (item.id || item._id)));
+      setMessage(`کلاس قدیمی «${item.title || item.slug}» حذف شد.`);
+    } catch (err) {
+      setError(err.message || "حذف کلاس انجام نشد.");
     }
   }
 
@@ -268,6 +286,28 @@ export function OrganizationManagement({ activeOrganization, onContextChange }) 
           </form>
         </CardContent>
       </Card>
+
+      {legacyClasses.length > 0 && (
+        <Card className="border-amber-500/40">
+          <CardHeader>
+            <CardTitle className="text-base">کلاس‌های قدیمی بدون سازمان ({legacyClasses.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <p className="text-xs text-muted-foreground">این کلاس‌ها قبل از تفکیک پنل سازمانی ساخته شده‌اند و به هیچ سازمانی متصل نیستند؛ می‌توانید آن‌ها را پاکسازی کنید.</p>
+            {legacyClasses.map((item) => (
+              <div key={item.id || item._id || item.slug} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                <div>
+                  <p className="font-medium">{item.title || item.slug}</p>
+                  <p className="font-mono text-xs text-muted-foreground" dir="ltr">/channel/{item.slug}</p>
+                </div>
+                <Button size="sm" variant="destructive" onClick={() => void deleteLegacyClass(item)}>
+                  <Trash2 className="ml-1 size-4" />حذف کامل
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

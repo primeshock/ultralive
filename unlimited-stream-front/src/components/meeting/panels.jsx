@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Hand, Mic, MicOff, Video, MonitorUp, UserX, Upload, FileText, Trash2, Presentation, Eye, X, Download, Image as ImageIcon, Film, Music, MoreVertical, Copy, Pencil, PenTool } from "lucide-react";
+import { Crown, Hand, Mic, Video, MonitorUp, UserX, Upload, FileText, Trash2, Presentation, Eye, X, Download, Image as ImageIcon, Film, Music, MoreVertical, Copy, Pencil, PenTool } from "lucide-react";
 import { api, API_URL } from "@/lib/api";
 import { initials } from "./tiles";
 import { Tip } from "./tip";
@@ -70,7 +70,7 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
               {data.handRank ? `#${data.handRank}` : ""}
             </span>
           )}
-          {data.presenter && <Presentation className="size-3.5 text-amber-300" />}
+          {data.presenter && <Crown className="size-3.5 text-amber-300" title="ارائه‌دهنده" />}
           {data.boardWriter && !data.presenter && <PenTool className="size-3 text-sky-300" title="اجازهٔ نوشتن روی تخته" />}
           {data.canPublish && !data.isStaff && !data.presenter && <Mic className="size-3 text-emerald-300" />}
           {isStaff && <Quality value={data.quality} />}
@@ -140,8 +140,9 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
             const on = (data.sources || []).includes(src);
             return <button key={src} disabled={busy} title={on ? `لغو دسترسی ${label}` : `درخواست ${label}`} aria-label={label} onClick={() => act({ action: on ? "revoke-source" : "grant", source: src })} className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${on ? "bg-emerald-500/80 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}><Icon className="size-3.5" /></button>;
           })}
-          <button disabled={busy} title={data.presenter ? "لغو ارائه‌دهنده" : "ارائه‌دهنده کردن (همهٔ دسترسی‌ها + کنترل محتوا)"} aria-label="ارائه‌دهنده" onClick={() => act({ action: "presenter", value: !data.presenter })} className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${data.presenter ? "bg-amber-400 text-slate-900" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}><Presentation className="size-3.5" /></button>
           <button disabled={busy} title={data.boardWriter ? "لغو اجازهٔ نوشتن روی تخته" : "اجازهٔ نوشتن روی تخته"} aria-label="نوشتن روی تخته" onClick={() => act({ action: "board-writer", value: !data.boardWriter })} className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${data.boardWriter ? "bg-sky-500 text-white" : "bg-[var(--s2)] text-[var(--ink-2)] hover:bg-[var(--s3)]"}`}><PenTool className="size-3.5" /></button>
+          <span className="mx-0.5 h-4 w-px bg-[var(--line-strong)]" aria-hidden />
+          <button disabled={busy} title={data.presenter ? "لغو نقش ارائه‌دهنده" : "ارتقا به ارائه‌دهنده (دسترسی کامل ارائه و محتوا)"} aria-label="ارائه‌دهنده" onClick={() => act({ action: "presenter", value: !data.presenter })} className={`flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-semibold transition disabled:opacity-40 ${data.presenter ? "bg-amber-400 text-slate-950 shadow-sm shadow-amber-400/30 ring-1 ring-amber-300" : "bg-amber-400/12 text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-400/25"}`}><Crown className="size-3.5" /><span>ارائه</span></button>
           {data.handRaised && <button disabled={busy} title="پایین آوردن دست" onClick={() => act({ action: "lower-hand" })} className={mini}><Hand className="size-3.5" /></button>}
           <button disabled={busy} title="حذف از کلاس" onClick={() => act({ action: "kick" })} className="grid size-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 disabled:opacity-40"><UserX className="size-3.5" /></button>
         </div>
@@ -152,10 +153,9 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
 
 const PAGE = 60;
 
-export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, onChanged, onMuteAll }) {
+export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, onChanged }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
-  const [mutingAll, setMutingAll] = useState(false);
   if (hiddenForStudents) {
     return <p className="m-3 rounded-lg border border-[var(--line)] bg-[var(--s1)] p-3 text-center text-xs leading-6 text-[var(--ink-2)]"><Eye className="mx-auto mb-1.5 size-4 opacity-60" />مدیر کلاس نمایش فهرست شرکت‌کنندگان را غیرفعال کرده است.</p>;
   }
@@ -172,22 +172,11 @@ export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, o
   const q = query.trim().toLowerCase();
   const filtered = q ? sorted.filter((r) => String(r.name || r.identity).toLowerCase().includes(q)) : sorted;
   const weak = isStaff ? rows.filter((r) => !r.isLocal && (r.quality === "poor" || r.quality === "lost")).length : 0;
-  const muteAll = async () => {
-    setMutingAll(true);
-    try { await api.meetingMuteAll(channel); onMuteAll?.(); } catch { /* ignore */ } finally { setMutingAll(false); }
-  };
   return (
     <div className="space-y-1.5 p-2">
       <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 text-[11px] text-[var(--ink-3)]">
         <span>{rows.length} نفر در کلاس</span>
-        <div className="flex items-center gap-1.5">
-          {weak > 0 && <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-amber-200">{weak} اتصال ضعیف</span>}
-          {isStaff && (
-            <button type="button" disabled={mutingAll} onClick={muteAll} title="بی‌صدا کردن میکروفون همه بدون لغو دسترسی" className="flex items-center gap-1 rounded-md bg-rose-500/15 px-2 py-1 text-[11px] text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-40">
-              <MicOff className="size-3" />بی‌صدا کردن همه
-            </button>
-          )}
-        </div>
+        {weak > 0 && <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-amber-200">{weak} اتصال ضعیف</span>}
       </div>
       {rows.length > 12 && <input value={query} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} placeholder="جست‌وجوی نام..." className="h-8 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--ground)] px-2.5 text-xs text-white outline-none placeholder:text-[var(--ink-3)] focus:border-[var(--accent)]" />}
       {filtered.slice(0, limit).map((row) => <ParticipantRow key={row.identity} channel={channel} data={row} isStaff={isStaff} onChanged={onChanged} />)}

@@ -13,7 +13,8 @@ import { Quality } from "@/components/meeting/panels";
 import { MeetingRoom } from "@/components/meeting/meeting-room";
 import { StudentCallOverlay } from "@/components/meeting/student-call";
 import { StudioRoom } from "@/components/meeting/studio-room";
-import { api } from "@/lib/api";
+import { api, API_URL } from "@/lib/api";
+import { resetSocket } from "@/lib/socket";
 import { useAuth } from "@/lib/auth-context";
 
 export default function ChannelPage({ params }) {
@@ -117,6 +118,17 @@ export default function ChannelPage({ params }) {
     };
   }, [authLoading, username, canEnterRoom]);
 
+  useEffect(() => {
+    if (!canEnterRoom || !guestInfo?.guest) return undefined;
+    const onHide = () => {
+      try {
+        navigator.sendBeacon?.(`${API_URL}/api/session/leave/${username}`);
+      } catch { /* ignore */ }
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [canEnterRoom, guestInfo?.guest, username]);
+
   async function refreshAccess() {
     const result = await api.sessionAccess(username);
     setAccessOptions(result);
@@ -129,6 +141,9 @@ export default function ChannelPage({ params }) {
     setAccessBusy(true);
     setAccessError("");
     try {
+      // Clear any previous guest/room session for this class before logging in as an account.
+      resetSocket();
+      await api.leaveClassSession(username).catch(() => {});
       const result = await api.login(loginForm.username, loginForm.password);
       setUser(result.user);
       const access = await refreshAccess();
@@ -150,6 +165,7 @@ export default function ChannelPage({ params }) {
     setAccessBusy(true);
     setAccessError("");
     try {
+      resetSocket();
       await api.guestJoin(username, { displayName: guestNameInput.trim(), phone: guestPhone.trim() });
       const access = await refreshAccess();
       if (access.allowed) {
@@ -170,6 +186,7 @@ export default function ChannelPage({ params }) {
         window.history.replaceState({}, "", `/channel/${username}`);
       }
     }
+    resetSocket();
     await api.leaveClassSession(username).catch(() => {});
     setEnteredClass(false);
     setChannel(null);
@@ -250,14 +267,15 @@ export default function ChannelPage({ params }) {
   }
 
   const useLiveKit = playback.enabled || playback.mode === "livekit";
-  const canManageClass = user && [
+  const isGuestMode = Boolean(guestInfo?.guest);
+  const canManageClass = !isGuestMode && Boolean(user && [
     "admin",
     "owner",
     "SUPER_OWNER",
     "ORGANIZATION_OWNER",
     "ADMIN_L1",
     "ADMIN_L2",
-  ].includes(user.role);
+  ].includes(user.role));
 
   async function handleChatMode(mode) {
     await api.setChatMode(username, mode);

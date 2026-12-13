@@ -35,10 +35,13 @@ export function useDock() {
   return ref;
 }
 
-export function Toggle({ checked, onChange, label }) {
+export function Toggle({ checked, onChange, label, hint }) {
   return (
-    <button type="button" onClick={() => onChange(!checked)} className="mb-1 flex w-full items-center justify-between gap-3 rounded-lg bg-[color-mix(in_oklab,var(--s2)_55%,transparent)] px-2.5 py-2 text-right text-xs text-[var(--ink)] transition hover:bg-[var(--s3)]">
-      <span>{label}</span>
+    <button type="button" onClick={() => onChange(!checked)} className="mb-1.5 flex w-full items-center justify-between gap-3 rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] px-3 py-2.5 text-right text-[13px] text-[var(--ink)] transition hover:bg-[var(--s3)]">
+      <span className="min-w-0">
+        <span className="block font-medium leading-snug">{label}</span>
+        {hint && <span className="mt-0.5 block text-[11px] leading-snug text-[var(--ink-3)]">{hint}</span>}
+      </span>
       <span className={`relative h-5 w-9 shrink-0 rounded-full transition ring-1 ring-inset ring-[var(--line-strong)] ${checked ? "bg-[var(--accent)]" : "bg-[var(--s3)]"}`}><span className={`absolute top-0.5 size-4 rounded-full bg-white transition-[right] ${checked ? "right-0.5" : "right-[18px]"}`} /></span>
     </button>
   );
@@ -62,17 +65,30 @@ export function pollAnchor(e) {
 }
 
 export function Pop({ anchor, title, onClose, children, wide, direction = "side" }) {
-  const w = wide ? 340 : 272;
+  const w = wide ? 340 : 288;
   const vw = typeof window === "undefined" ? 1200 : window.innerWidth;
   const vh = typeof window === "undefined" ? 800 : window.innerHeight;
-  let left; let top;
-  if (direction === "down") { top = anchor.bottom + 8; left = Math.min(Math.max(8, anchor.left), vw - w - 8); }
-  else { const r = anchor.railRight ?? anchor.right; const l = anchor.railLeft ?? anchor.left; left = r + 14 + w > vw - 8 ? Math.max(8, l - w - 14) : r + 14; top = Math.max(8, Math.min(anchor.top, vh - 200)); }
+  let left; let top; let bottom;
+  if (direction === "down") {
+    top = anchor.bottom + 8;
+    left = Math.min(Math.max(8, anchor.left), vw - w - 8);
+  } else if (direction === "up") {
+    bottom = vh - anchor.top + 10;
+    left = Math.min(Math.max(8, anchor.left + (anchor.right - anchor.left) / 2 - w / 2), vw - w - 8);
+  } else {
+    const r = anchor.railRight ?? anchor.right;
+    const l = anchor.railLeft ?? anchor.left;
+    left = r + 14 + w > vw - 8 ? Math.max(8, l - w - 14) : r + 14;
+    top = Math.max(8, Math.min(anchor.top, vh - 200));
+  }
+  const posStyle = direction === "up"
+    ? { left, bottom, width: Math.min(w, vw - 16), maxHeight: Math.max(220, anchor.top - 20) }
+    : { left, top, width: Math.min(w, vw - 16), maxHeight: vh - top - 12 };
   return createPortal(
     <>
       <div className="fixed inset-0 z-[70]" onClick={onClose} aria-hidden />
-      <div dir="rtl" style={{ left, top, width: Math.min(w, vw - 16), maxHeight: vh - top - 12 }} className="room-float fixed z-[80] overflow-y-auto rounded-2xl p-2">
-        <div className="mb-1 flex items-center justify-between px-2 pt-1 text-xs font-semibold"><span>{title}</span><button onClick={onClose} aria-label="بستن" className="grid size-6 place-items-center rounded-md hover:bg-[var(--s2)]"><X className="size-3.5" /></button></div>
+      <div dir="rtl" style={posStyle} className="room-float fixed z-[80] overflow-y-auto rounded-2xl p-3">
+        <div className="mb-2 flex items-center justify-between px-1.5 pt-0.5 text-sm font-semibold text-white"><span>{title}</span><button onClick={onClose} aria-label="بستن" className="grid size-7 place-items-center rounded-lg text-[var(--ink-2)] transition hover:bg-[var(--s2)] hover:text-white"><X className="size-4" /></button></div>
         {children}
       </div>
     </>,
@@ -275,31 +291,47 @@ export function RecordControl({ rec, onAction }) {
   );
 }
 
-/** Host actions in the top bar: class settings (incl. ending the class) and recording. */
-export function HeaderActions({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, rec, onRec }) {
+/** Reusable Class Settings trigger + popover (direction="up" in bottom toolbar, "down" in top header). */
+export function ClassSettingsButton({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, direction = "up", variant = "toolbar" }) {
   const [open, toggle, close] = usePop();
   const end = async (minutes) => { try { await api.meetingEnd(channel, minutes); if (minutes) flash(`کلاس ${minutes} دقیقهٔ دیگر بسته می‌شود.`); } catch (e) { flash(e.message); } close(); };
+  const active = open?.id === "set";
   return (
     <>
-      <HeadButton icon={Settings2} label="تنظیمات کلاس" active={open?.id === "set"} onClick={(e) => toggle("set", e)} />
-      <RecordControl rec={rec} onAction={onRec} />
-      {open?.id === "set" && (
-        <Pop anchor={open.rect} direction="down" title="تنظیمات کلاس" onClose={close}>
-          {studioAllowed && <div className="px-2 pb-2"><ModeSwitch className="flex w-full" channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onMode} /></div>}
+      {variant === "header" ? (
+        <HeadButton icon={Settings2} label="تنظیمات کلاس" active={active} onClick={(e) => toggle("set", e)} />
+      ) : (
+        <Tip label="تنظیمات کلاس" side="top">
+          <button type="button" onClick={(e) => toggle("set", e)} aria-label="تنظیمات کلاس" className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${active ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]" : "glass-btn text-white"}`}>
+            <Settings2 className="size-[18px]" />
+          </button>
+        </Tip>
+      )}
+      {active && (
+        <Pop anchor={open.rect} direction={direction} title="تنظیمات کلاس" onClose={close}>
+          {studioAllowed && <div className="pb-2.5"><ModeSwitch className="flex w-full" channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onMode} /></div>}
           <Toggle checked={settings.showParticipantsToStudents} onChange={(v) => onSettings({ showParticipantsToStudents: v })} label="نمایش فهرست افراد به دانش‌آموز" />
           <Toggle checked={settings.studentsMayRaiseHand} onChange={(v) => onSettings({ studentsMayRaiseHand: v })} label="اجازهٔ بالا بردن دست" />
-          <Toggle checked={Boolean(settings.allowAllMicrophones)} onChange={(v) => onSettings({ allowAllMicrophones: v })} label="دسترسی همگانی میکروفون (همه)" />
-          <Toggle checked={settings.reactionsEnabled !== false} onChange={(v) => onSettings({ reactionsEnabled: v })} label="امکان ارسال ری‌اکشن در چت" />
           <Toggle checked={Boolean(settings.roomLocked)} onChange={(v) => onSettings({ roomLocked: v })} label="قفل کردن کلاس (بستن ورود جدید)" />
-          <div className="mt-3 px-1">
+          <div className="mt-3 px-0.5">
             <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>
-            <button onClick={() => end(0)} className="w-full rounded-lg bg-rose-700/70 px-2 py-2 text-xs font-medium text-rose-50 transition hover:bg-rose-500">پایان جلسه</button>
-            <p className="px-1 pb-1 pt-3 text-[11px] text-[var(--ink-3)]">یا بعد از مدتی (شمارش معکوس برای همه):</p>
-            <div className="grid grid-cols-4 gap-1.5">{[5, 10, 15, 30].map((m) => <button key={m} onClick={() => end(m)} className="rounded-lg bg-[color-mix(in_oklab,var(--s2)_55%,transparent)] py-2 text-xs text-white transition hover:bg-[var(--s3)]">{m} د</button>)}</div>
-            {endsAt && <button onClick={() => { api.meetingCancelEnd(channel).catch(() => {}); close(); }} className="mt-2 w-full rounded-lg bg-[color-mix(in_oklab,var(--s2)_55%,transparent)] px-2 py-2 text-xs text-[var(--ink)] transition hover:bg-[var(--s3)]">لغو پایان زمان‌دار</button>}
+            <button onClick={() => end(0)} className="w-full rounded-xl bg-rose-700/80 px-3 py-2.5 text-[13px] font-medium text-rose-50 transition hover:bg-rose-500">پایان جلسه</button>
+            <p className="px-1 pb-1.5 pt-3 text-xs text-[var(--ink-3)]">یا بعد از مدتی (شمارش معکوس برای همه):</p>
+            <div className="grid grid-cols-4 gap-1.5">{[5, 10, 15, 30].map((m) => <button key={m} onClick={() => end(m)} className="rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] py-2 text-xs font-medium text-white transition hover:bg-[var(--s3)]">{m} د</button>)}</div>
+            {endsAt && <button onClick={() => { api.meetingCancelEnd(channel).catch(() => {}); close(); }} className="mt-2 w-full rounded-xl bg-[color-mix(in_oklab,var(--s2)_58%,transparent)] px-3 py-2 text-xs text-[var(--ink)] transition hover:bg-[var(--s3)]">لغو پایان زمان‌دار</button>}
           </div>
         </Pop>
       )}
+    </>
+  );
+}
+
+/** Host actions in the top bar: recording (and optional class settings in Studio mode). */
+export function HeaderActions({ channel, settings, mode, studioAllowed = true, onMode, onSettings, flash, endsAt, rec, onRec, hideSettings = false }) {
+  return (
+    <>
+      {!hideSettings && <ClassSettingsButton channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onMode} onSettings={onSettings} flash={flash} endsAt={endsAt} direction="down" variant="header" />}
+      <RecordControl rec={rec} onAction={onRec} />
     </>
   );
 }

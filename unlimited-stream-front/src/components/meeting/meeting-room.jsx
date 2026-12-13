@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioWaveform, BarChart3, Heart, Mic, MicOff, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { AudioWaveform, BarChart3, ChevronUp, Heart, Mic, MicOff, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, VolumeX } from "lucide-react";
 import { LiveChat } from "@/components/live-chat";
 import { NetworkMonitor } from "@/components/network-monitor";
 import { collectRtcStats } from "@/lib/livekit-stats";
@@ -11,7 +11,7 @@ import { AudioSink, ParticipantTile, VideoSurface, trackOf } from "./tiles";
 import { ContentViewer } from "./content-viewer";
 import { ParticipantsPanel, FilesPanel, Quality } from "./panels";
 import { ModeSwitch } from "./mode-switch";
-import { ContentRail, HeaderActions, pollAnchor } from "./rail";
+import { ContentRail, HeaderActions, ClassSettingsButton, Toggle, pollAnchor } from "./rail";
 import { Stage } from "./stage";
 import { AnnotatedSurface, loadPdf } from "./annotated-surface";
 import { createBoardStore } from "./board-store";
@@ -24,20 +24,88 @@ import { DeviceTestModal, getAudioPrefs } from "./device-test-modal";
 
 function ReactionBubble({ onSend }) {
   const [open, setOpen] = useState(false);
+  const closeTimer = useRef(null);
+  const openMenu = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    setOpen(true);
+  };
+  const scheduleClose = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => setOpen(false), 180);
+  };
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
   return (
-    <div className="relative shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <div className="relative shrink-0" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
       {open && (
-        <div className="room-float absolute bottom-11 left-0 z-40 flex items-center gap-1 rounded-full px-2 py-1 shadow-xl">
-          {["❤️", "👏", "👍", "🔥", "❓"].map((emoji) => (
-            <button key={emoji} type="button" onClick={() => { onSend(emoji); setOpen(false); }} className="grid size-8 place-items-center rounded-full text-base transition hover:scale-125 hover:bg-[var(--s2)]">
-              {emoji}
-            </button>
-          ))}
+        <div className="absolute bottom-full left-0 z-40 pb-2" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+          <div className="room-float flex items-center gap-1 rounded-full px-2 py-1.5 shadow-xl">
+            {["❤️", "👏", "👍", "🔥", "❓"].map((emoji) => (
+              <button key={emoji} type="button" onClick={() => { onSend(emoji); setOpen(false); }} className="grid size-8 place-items-center rounded-full text-base transition hover:scale-125 hover:bg-[var(--s2)]">
+                {emoji}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ارسال ری‌اکشن" title="ری‌اکشن سریع" className="grid size-10 place-items-center rounded-full border border-[var(--line-strong)] bg-[var(--s2)] text-rose-400 transition hover:scale-105 hover:bg-[var(--s3)]">
         <Heart className="size-4 fill-current" />
       </button>
+    </div>
+  );
+}
+
+function MicControlButton({ micOn, onToggle, isStaff, allowAllMicrophones, onToggleAllMics, onMuteAll }) {
+  const [open, setOpen] = useState(false);
+  const closeTimer = useRef(null);
+  const openMenu = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    setOpen(true);
+  };
+  const scheduleClose = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => setOpen(false), 180);
+  };
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
+
+  if (!isStaff) {
+    return <ToolButton icon={micOn ? Mic : MicOff} label={micOn ? "بستن میکروفون" : "میکروفون"} active={micOn} onClick={onToggle} />;
+  }
+
+  const tone = micOn ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]" : "glass-btn text-white";
+  return (
+    <div className="group relative flex items-center" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+      {open && (
+        <div className="absolute bottom-full right-0 z-50 w-64 pb-2" onMouseEnter={openMenu} onMouseLeave={scheduleClose}>
+          <div dir="rtl" className="room-float rounded-2xl p-3 text-white shadow-2xl">
+            <p className="mb-2 px-1 text-xs font-semibold text-[var(--ink-2)]">مدیریت میکروفون کلاس</p>
+            <Toggle checked={allowAllMicrophones} onChange={(v) => onToggleAllMics(v)} label="دسترسی همگانی میکروفون (همه)" />
+            <button
+              type="button"
+              onClick={() => { onMuteAll(); setOpen(false); }}
+              className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/15 px-3 py-2.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25"
+            >
+              <VolumeX className="size-3.5" />
+              بی‌صدا کردن همه (Mute All)
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="flex items-center overflow-hidden rounded-xl">
+        <Tip label={micOn ? "بستن میکروفون" : "میکروفون"} side="top">
+          <button type="button" onClick={onToggle} aria-label={micOn ? "بستن میکروفون" : "میکروفون"} className={`flex items-center gap-2 rounded-r-xl px-3.5 py-2.5 text-xs font-medium transition ${tone}`}>
+            {micOn ? <Mic className="size-[18px]" /> : <MicOff className="size-[18px]" />}
+          </button>
+        </Tip>
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-label="تنظیمات میکروفون کلاس"
+          title="تنظیمات میکروفون کلاس"
+          className={`flex items-center justify-center border-r border-white/15 px-1.5 py-2.5 text-white/80 transition hover:text-white ${tone} ${open ? "opacity-100" : "opacity-75 group-hover:opacity-100"}`}
+        >
+          <ChevronUp className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+      </div>
     </div>
   );
 }
@@ -372,7 +440,12 @@ function MeetingView({ channel, guest, access, title, organization, organization
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
       <RoomHeader guest={guest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
-        {isStaff && <HeaderActions channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} />}
+        <Tip label="عیب‌یابی صدا، تصویر و نویزکنسلینگ">
+          <button type="button" onClick={() => setDeviceTestOpen(true)} aria-label="عیب‌یابی صدا و تصویر" className="glass-btn grid size-8 place-items-center rounded-lg text-white transition">
+            <AudioWaveform className="size-4" />
+          </button>
+        </Tip>
+        {isStaff && <HeaderActions channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} rec={rec} onRec={recAction} hideSettings />}
       </RoomHeader>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pb-24 md:flex-row md:overflow-hidden md:pb-2">
@@ -408,7 +481,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
                 <div className="flex h-full min-h-[260px] flex-col gap-2 p-1.5">
                   <ClassPoll variant="top-dock" channel={channel} isStaff={isStaff} audience={Math.max(0, participants.filter((p) => !p.identity.startsWith("staff:")).length)} tick={pollTick} forceOpen={pollOpen} onChange={() => publish({ type: "poll" })} />
                   <div className="min-h-0 flex-1"><LiveChat key={channel} compact channel={channel} initialEnabled={chatEnabled}
-                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} onEnabled={setChatOn} onMode={setChatMode} flash={flash} /> : null}
+                      headerExtra={isStaff ? <ChatMenu channel={channel} chatEnabled={chatOn} chatMode={chatMode} reactionsEnabled={settings.reactionsEnabled !== false} onEnabled={setChatOn} onMode={setChatMode} onReactions={(v) => updateSettings({ reactionsEnabled: v })} flash={flash} /> : null}
                       reactionSlot={(isStaff || settings.reactionsEnabled !== false) ? <ReactionBubble onSend={sendReaction} /> : null} /></div>
                 </div>
               )}
@@ -429,11 +502,27 @@ function MeetingView({ channel, guest, access, title, organization, organization
           )}
 
           <div className="flex flex-wrap items-center justify-center gap-2 pb-0.5 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:bg-[var(--ground)]/90 max-md:px-2 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:pt-2 max-md:">
-            {canUse("microphone") && <ToolButton icon={micOn ? Mic : MicOff} label={micOn ? "بستن میکروفون" : "میکروفون"} active={micOn} onClick={() => toggle("mic")} />}
+            {canUse("microphone") && (
+              <MicControlButton
+                micOn={micOn}
+                onToggle={() => toggle("mic")}
+                isStaff={isStaff}
+                allowAllMicrophones={Boolean(settings.allowAllMicrophones)}
+                onToggleAllMics={(v) => updateSettings({ allowAllMicrophones: v })}
+                onMuteAll={async () => {
+                  try {
+                    await api.meetingMuteAll(channel);
+                    flash("میکروفون همه بی‌صدا شد.");
+                  } catch (e) {
+                    flash(e.message || "بی‌صدا کردن انجام نشد.");
+                  }
+                }}
+              />
+            )}
             {canUse("camera") && <ToolButton icon={camOn ? Video : VideoOff} label={camOn ? "بستن دوربین" : "دوربین"} active={camOn} onClick={() => toggle("cam")} />}
             {canUse("screen") && <ToolButton icon={screenOn ? MonitorOff : MonitorUp} label={screenOn ? "توقف اشتراک" : "اشتراک صفحه"} active={screenOn} onClick={() => toggle("screen")} />}
             {!isStaff && settings.studentsMayRaiseHand && <ToolButton showLabel icon={Hand} label={handRaised ? "پایین آوردن دست" : "بالا بردن دست"} active={handRaised} onClick={toggleHand} />}
-            <ToolButton icon={AudioWaveform} label="عیب‌یابی صدا و دوربین (نویزکنسلینگ)" onClick={() => setDeviceTestOpen(true)} />
+            {isStaff && <ClassSettingsButton channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} direction="up" variant="toolbar" />}
           </div>
         </main>
 

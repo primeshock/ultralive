@@ -39,7 +39,16 @@ router.get('/token', async (req, res) => {
 
   const ip = getClientIp(req);
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
-  const rawToken = req.cookies?.[COOKIE_NAME];
+  // If an explicit per-channel room_session_<channel> cookie exists (e.g. Guest or link join),
+  // skip the global staff auth cookie so Guest mode never leaks Admin privileges from another tab.
+  let hasExplicitRoomSession = false;
+  if (req.cookies?.[`room_session_${channel}`]) {
+    try {
+      await checkStudentAccess(channel, req.cookies || {});
+      hasExplicitRoomSession = true;
+    } catch { /* invalid/expired room session */ }
+  }
+  const rawToken = hasExplicitRoomSession ? null : req.cookies?.[COOKIE_NAME];
   if (rawToken) {
     try {
       const payload = verifyToken(rawToken);

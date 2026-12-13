@@ -44,17 +44,26 @@ async function loadTarget(req, res, next) {
   req.channel = channel;
   req.target = target;
   req.isStaff = false;
-  try {
-    const token = req.cookies?.[COOKIE_NAME];
-    if (token) {
-      const user = await User.findById(verifyToken(token).sub);
-      if (user && user.status !== 'DISABLED') {
-        req.user = user;
-        await new Promise((resolve, reject) => loadOrganizationContext(req, res, (e) => (e ? reject(e) : resolve())));
-        req.isStaff = isClassTarget(target) ? canManageStreamTarget(req, target) : false;
+  let hasExplicitRoomSession = false;
+  if (req.cookies?.[`room_session_${channel}`]) {
+    try {
+      await checkStudentAccess(channel, req.cookies || {});
+      hasExplicitRoomSession = true;
+    } catch { /* stale/invalid room session */ }
+  }
+  if (!hasExplicitRoomSession) {
+    try {
+      const token = req.cookies?.[COOKIE_NAME];
+      if (token) {
+        const user = await User.findById(verifyToken(token).sub);
+        if (user && user.status !== 'DISABLED') {
+          req.user = user;
+          await new Promise((resolve, reject) => loadOrganizationContext(req, res, (e) => (e ? reject(e) : resolve())));
+          req.isStaff = isClassTarget(target) ? canManageStreamTarget(req, target) : false;
+        }
       }
-    }
-  } catch { /* not a staff login */ }
+    } catch { /* not a staff login */ }
+  }
   req.identity = await resolveIdentity(req);
   req.isPresenter = Boolean(req.identity && (target.settings?.presenters || []).includes(req.identity));
   next();

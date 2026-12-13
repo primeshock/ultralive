@@ -8,6 +8,13 @@ const { cookieSecure } = require('../config/env');
 const router = express.Router();
 
 async function getIdentity(req, res) {
+  const channel = req.params.channel.toLowerCase();
+  if (req.cookies?.[`room_session_${channel}`]) {
+    try {
+      const access = await checkStudentAccess(channel, req.cookies || {});
+      return { userId: access.externalUserId, isStaff: false };
+    } catch { /* stale/invalid room session — fall through */ }
+  }
   const token = req.cookies?.[COOKIE_NAME];
   if (token) {
     try {
@@ -17,11 +24,6 @@ async function getIdentity(req, res) {
       /* fall through to the student session */
     }
   }
-  const channel = req.params.channel.toLowerCase();
-  try {
-    const access = await checkStudentAccess(channel, req.cookies || {});
-    return { userId: access.externalUserId, isStaff: false };
-  } catch { /* not a room-session student: maybe a public-link guest */ }
   if (await canAccessClass(channel, req.cookies || {})) {
     // guests have no account: give each browser its own stable id so every guest can vote once
     const { readGuest, writeGuest, newGuestId } = require('../utils/publicGuest');

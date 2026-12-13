@@ -109,23 +109,27 @@ router.get('/public/:token', async (req, res) => {
 });
 
 // Unified guest status check (works for both RoomSession guests and legacy public-link guests)
+// Per-channel room_session_<channel> takes strict precedence over the global auth cookie so joining
+// a class as a Guest in a browser logged into another class/admin tab never leaks Admin roles.
 async function resolveGuestInfo(req, channel) {
   const target = await findStreamTarget(channel);
   const allowGuestRename = target ? target.allowGuestRename !== false : true;
+  if (req.cookies?.[`room_session_${channel}`]) {
+    try {
+      const access = await require('../utils/checkStudentAccess').checkStudentAccess(channel, req.cookies || {});
+      if (access.session?.isGuest) {
+        return { guest: true, allowed: true, name: access.displayName || '', session: access.session, allowGuestRename };
+      }
+      return { guest: false, allowed: true, name: access.displayName || '', allowGuestRename };
+    } catch { /* stale/invalid room session cookie — fall through */ }
+  }
+
   const { COOKIE_NAME, verifyToken } = require('../utils/jwt');
   try {
     if (req.cookies?.[COOKIE_NAME] && verifyToken(req.cookies[COOKIE_NAME])) {
       return { guest: false, allowed: true, name: '', allowGuestRename };
     }
   } catch { /* not logged in */ }
-
-  try {
-    const access = await require('../utils/checkStudentAccess').checkStudentAccess(channel, req.cookies || {});
-    if (access.session?.isGuest) {
-      return { guest: true, allowed: true, name: access.displayName || '', session: access.session, allowGuestRename };
-    }
-    return { guest: false, allowed: true, name: access.displayName || '', allowGuestRename };
-  } catch { /* not a room-session user */ }
 
   if (await require('../utils/classAccess').canAccessClass(channel, req.cookies || {})) {
     const legacyGuest = readGuest(req.cookies, channel);
