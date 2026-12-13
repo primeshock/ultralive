@@ -44,10 +44,13 @@ router.get('/:channel/polls/active', async (req, res) => {
   }
   const poll = await Poll.findOne({ channel: req.params.channel.toLowerCase() }).sort({ createdAt: -1 });
   if (!poll) return res.json(null);
-  // a finished poll stays visible (as results) while the host shows results / has revealed the answer
-  if (!poll.isOpen && !(poll.showResults || (poll.mode === 'quiz' && poll.isEffectivelyRevealed()))) return res.json(null);
   const votingOpen = poll.isEffectivelyOpen();
   const serverNow = Date.now();
+  const timerExpired = Boolean(poll.closesAt && poll.closesAt.getTime() <= serverNow);
+  // Show results & correct answer when host explicitly revealed OR when showResults is enabled and voting/timer has ended.
+  const canSeeOutcome = Boolean(poll.isEffectivelyRevealed() || (poll.showResults && (!votingOpen || timerExpired)));
+  // a finished poll stays visible (as results) while the host shows results / has revealed the answer
+  if (!poll.isOpen && !canSeeOutcome) return res.json(null);
   const response = {
     id: poll._id,
     question: poll.question,
@@ -55,7 +58,7 @@ router.get('/:channel/polls/active', async (req, res) => {
     options: poll.options.map((o) => ({
       id: o._id,
       text: o.text,
-      isCorrect: poll.mode === 'quiz' && poll.isEffectivelyRevealed() ? o.isCorrect : undefined,
+      isCorrect: poll.mode === 'quiz' && canSeeOutcome ? o.isCorrect : undefined,
     })),
     isOpen: poll.isOpen,
     votingOpen,
@@ -64,11 +67,11 @@ router.get('/:channel/polls/active', async (req, res) => {
     showResults: poll.showResults,
     closesAt: poll.closesAt,
     revealAt: poll.revealAt,
-    revealed: poll.isEffectivelyRevealed(),
+    revealed: canSeeOutcome,
   };
   const previousVote = await PollResponse.findOne({ pollId: poll._id, userId: identity.userId }).select('optionId');
   response.votedOptionId = previousVote?.optionId || null;
-  if (poll.showResults || (poll.mode === 'quiz' && poll.isEffectivelyRevealed())) {
+  if (canSeeOutcome) {
     const counts = await PollResponse.aggregate([
       { $match: { pollId: poll._id } },
       { $group: { _id: '$optionId', count: { $sum: 1 } } },
@@ -78,7 +81,7 @@ router.get('/:channel/polls/active', async (req, res) => {
       id: option._id,
       text: option.text,
       count: countMap[String(option._id)] || 0,
-      isCorrect: poll.isEffectivelyRevealed() ? option.isCorrect : undefined,
+      isCorrect: canSeeOutcome ? option.isCorrect : undefined,
     }));
   }
   res.json(response);

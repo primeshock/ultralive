@@ -65,6 +65,10 @@ router.patch('/polls/:pollId', async (req, res) => {
   if (!(await loadManagedPoll(req, res))) return;
   const update = {};
   if (typeof req.body?.showResults === 'boolean') update.showResults = req.body.showResults;
+  if (typeof req.body?.revealed === 'boolean') {
+    update.revealed = req.body.revealed;
+    if (!req.body.revealed) update.revealAt = null;
+  }
   if (typeof req.body?.question === 'string' && req.body.question.trim()) update.question = req.body.question.trim();
   const poll = await Poll.findByIdAndUpdate(req.params.pollId, update, { new: true });
   if (!poll) return res.status(404).json({ error: 'نظرسنجی پیدا نشد.' });
