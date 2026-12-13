@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil, Highlighter, Eraser, Minus, Square, Circle, MoveUpRight, Type, Hand, MousePointer2, ChevronRight, ChevronLeft, Plus, ZoomIn, ZoomOut, RotateCcw, Link2 } from "lucide-react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Pencil, Highlighter, Eraser, Minus, Square, Circle, MoveUpRight, Type, Hand, MousePointer2, ChevronRight, ChevronLeft, Plus, ZoomIn, ZoomOut, RotateCcw, Link2, Expand, Shrink } from "lucide-react";
 import { api, API_URL } from "@/lib/api";
 import { useBoardVersion } from "./board-store";
+import { StagePanelContext } from "./stage";
 
 const BASE_W = 1600;
 const MAX_Z = 5;
@@ -98,6 +99,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
   const [localPointer, setLocalPointer] = useState(null);
   const [own, setOwn] = useState({ z: 1, cx: 0.5, cy: 0.5 }); // own view: zoom + centre in page coordinates (0..1)
   const [following, setFollowing] = useState(true);
+  const stagePanel = useContext(StagePanelContext);
   const version = useBoardVersion(store);
   const { tool, color, width } = ink || { tool: "pen", color: "#ef4444", width: WIDTHS[0] };
 
@@ -350,6 +352,11 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
           <span className="min-w-[38px] rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] px-1.5 py-1 text-center text-[11px] tabular-nums text-white">{Math.round(z * 100)}%</span>
           <button aria-label="بزرگ‌نمایی" title="بزرگ‌نمایی" onClick={() => zoomAt(1.25)} disabled={z >= MAX_Z} className={gbtn}><ZoomIn className="size-3.5" /></button>
           <button aria-label="اندازهٔ اصلی" title="اندازهٔ اصلی" onClick={() => commitView({ z: 1, cx: 0.5, cy: 0.5 })} disabled={z === 1} className={gbtn}><RotateCcw className="size-3.5" /></button>
+          {stagePanel && (
+            <button aria-label={stagePanel.full ? "خروج از تمام‌صفحه" : "تمام‌صفحه"} title={stagePanel.full ? "خروج از تمام‌صفحه" : "تمام‌صفحه"} onClick={stagePanel.toggleFull} className={gbtn}>
+              {stagePanel.full ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}
+            </button>
+          )}
         </div>
         {!canDraw && remoteView && remoteView.key === boardKey && !following && (
           <button onClick={() => setFollowing(true)} className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--pop)] px-2.5 py-1 text-[11px] text-[var(--accent-ink)] hover:bg-[var(--s3)]"><Link2 className="size-3" />همگام با ارائه‌دهنده</button>

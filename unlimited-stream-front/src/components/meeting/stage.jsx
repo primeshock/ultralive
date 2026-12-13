@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, Minus, X, ScreenShare, FileText, PenTool, Expand, Shrink, Video } from "lucide-react";
 import { Tip } from "./tip";
+
+export const StagePanelContext = createContext(null);
 
 const ICONS = { screen: ScreenShare, content: FileText, board: PenTool, cameras: Video };
 const iconBtn = "grid size-7 sm:size-6 place-items-center rounded-md bg-[color-mix(in_oklab,var(--s2)_55%,transparent)] text-[var(--ink-2)] transition hover:bg-[var(--s3)] hover:text-white";
@@ -42,9 +44,6 @@ function PanelFrame({ p, isMain, sideCount, canGroup, soloId, onToggleSolo, onTo
               <button aria-label="بزرگ کردن" onClick={() => onToggleSolo(p.id)} className={iconBtn}>{soloId === p.id ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</button>
             </Tip>
           )}
-          <Tip label={full ? "خروج از تمام‌صفحه" : "تمام‌صفحه"}>
-            <button aria-label={full ? "خروج از تمام‌صفحه" : "تمام‌صفحه"} onClick={toggleFull} className={iconBtn}>{full ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}</button>
-          </Tip>
           {p.onClose && (
             <Tip label={p.closeLabel || "بستن"}>
               <button aria-label="بستن" onClick={p.onClose} className={`${iconBtn} hover:!bg-rose-500/80`}><X className="size-3.5" /></button>
@@ -52,7 +51,20 @@ function PanelFrame({ p, isMain, sideCount, canGroup, soloId, onToggleSolo, onTo
           )}
         </span>
       </header>
-      <div className="relative min-h-0 flex-1">{p.node}</div>
+      <div className="relative min-h-0 flex-1">
+        <StagePanelContext.Provider value={{ full, toggleFull }}>
+          {p.node}
+        </StagePanelContext.Provider>
+        {p.id !== "board" && p.id !== "content" && (
+          <div className="absolute bottom-2 left-2 z-20">
+            <Tip label={full ? "خروج از تمام‌صفحه" : "تمام‌صفحه"} side="top">
+              <button aria-label={full ? "خروج از تمام‌صفحه" : "تمام‌صفحه"} onClick={toggleFull} className="grid size-7 place-items-center rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] text-white transition hover:bg-[var(--s3)]">
+                {full ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}
+              </button>
+            </Tip>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -144,6 +156,20 @@ export function Stage({ panels }) {
         ))}
       </div>
 
+      {/* Minimized chips bar (desktop — placed prominently above presented content) */}
+      {panels.some((p) => hidden(p.id)) && (
+        <div className="hidden shrink-0 flex-wrap items-center gap-1.5 md:flex">
+          {panels.filter((p) => hidden(p.id)).map((p) => {
+            const Icon = ICONS[p.id] || FileText;
+            return (
+              <button key={p.id} onClick={() => reveal(p.id)} title="بازگرداندن پنل" className="glass-btn flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-[var(--ink)]">
+                <Icon className="size-3.5 text-[var(--accent-ink)]" /><span className="max-w-[160px] truncate">{p.title}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Desktop multi-panel resizable view */}
       <div ref={containerRef} className="hidden min-h-0 flex-1 gap-0 md:flex">
         {shown.length === 0 ? (
@@ -179,20 +205,6 @@ export function Stage({ panels }) {
           </>
         )}
       </div>
-
-      {/* Minimized chips bar (desktop) */}
-      {panels.some((p) => hidden(p.id)) && (
-        <div className="hidden shrink-0 flex-wrap items-center gap-1.5 md:flex">
-          {panels.filter((p) => hidden(p.id)).map((p) => {
-            const Icon = ICONS[p.id] || FileText;
-            return (
-              <button key={p.id} onClick={() => reveal(p.id)} title="بازگرداندن پنل" className="glass-btn flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] text-[var(--ink)]">
-                <Icon className="size-3 text-[var(--accent-ink)]" /><span className="max-w-[140px] truncate">{p.title}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
