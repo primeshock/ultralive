@@ -259,6 +259,24 @@ router.post('/guest/:channel', async (req, res) => {
   res.json({ ok: true, channel, displayName });
 });
 
+router.post('/leave/:channel', async (req, res) => {
+  const channel = String(req.params.channel || '').toLowerCase();
+  const rawRoomCookie = req.cookies?.[`room_session_${channel}`];
+  if (rawRoomCookie) {
+    try {
+      const { verifyRoomSession } = require('../utils/joinToken');
+      const payload = verifyRoomSession(rawRoomCookie);
+      if (payload?.sessionId) {
+        await RoomSession.deleteOne({ channel, sessionId: payload.sessionId });
+      }
+    } catch { /* ignore invalid cookie */ }
+  }
+  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure };
+  res.clearCookie(`room_session_${channel}`, cookieOpts);
+  res.clearCookie(`public_guest_${channel}`, cookieOpts);
+  res.json({ ok: true });
+});
+
 function issueCookiesAndRedirect(res, channel, session) {
   const token = signRoomSession({
     channel,
@@ -270,7 +288,7 @@ function issueCookiesAndRedirect(res, channel, session) {
   const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure, maxAge: SESSION_TTL_MS };
   res.cookie(`device_${channel}`, session.deviceId, cookieOpts);
   res.cookie(`room_session_${channel}`, token, cookieOpts);
-  res.redirect(`/channel/${channel}`);
+  res.redirect(`/channel/${channel}?joined=1`);
 }
 
 module.exports = router;

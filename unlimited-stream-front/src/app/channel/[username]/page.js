@@ -20,9 +20,11 @@ export default function ChannelPage({ params }) {
   const { username } = usePromise(params);
   const searchParams = useSearchParams();
   const previewOnly = searchParams.get("preview") === "1";
+  const joinedByLink = searchParams.get("joined") === "1";
   const { user, loading: authLoading, setUser } = useAuth();
   const [channel, setChannel] = useState(null);
   const [accessAllowed, setAccessAllowed] = useState(null);
+  const [enteredClass, setEnteredClass] = useState(false);
   const [accessOptions, setAccessOptions] = useState({ loginAllowed: true, guestAllowed: false, guestAccess: false, requireGuestPhone: false, allowGuestRename: true });
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [guestNameInput, setGuestNameInput] = useState("");
@@ -41,34 +43,49 @@ export default function ChannelPage({ params }) {
   const [guestName, setGuestName] = useState("");
   const [guestError, setGuestError] = useState("");
 
-  useEffect(() => {
-    api.sessionAccess(username)
-      .then((result) => { setAccessOptions(result); setAccessAllowed(result.allowed); })
-      // a network blip must never kick someone out of a running class
-      .catch((err) => setAccessAllowed((current) => (current === true && ![401, 403, 404].includes(err.status) ? true : false)));
-  }, [username, user]);
+  const canEnterRoom = accessAllowed === true && enteredClass;
 
   useEffect(() => {
-    if (accessAllowed !== true) return;
+    api.sessionAccess(username)
+      .then((result) => {
+        setAccessOptions(result);
+        setAccessAllowed(result.allowed);
+        const alreadyEntered =
+          previewOnly ||
+          joinedByLink ||
+          (typeof window !== "undefined" && window.sessionStorage.getItem(`ul_class_entered_${username}`) === "1");
+        if (result.allowed && alreadyEntered) {
+          setEnteredClass(true);
+          if (joinedByLink && typeof window !== "undefined") {
+            window.sessionStorage.setItem(`ul_class_entered_${username}`, "1");
+          }
+        }
+      })
+      // a network blip must never kick someone out of a running class
+      .catch((err) => setAccessAllowed((current) => (current === true && ![401, 403, 404].includes(err.status) ? true : false)));
+  }, [username, user, previewOnly, joinedByLink]);
+
+  useEffect(() => {
+    if (!canEnterRoom) return;
     api.publicGuest(username).then(setGuestInfo).catch(() => setGuestInfo({ guest: false, name: "" }));
-  }, [accessAllowed, username, user]);
+  }, [canEnterRoom, username, user]);
 
   useEffect(() => {
     api.site().then((site) => setAppearance((current) => current || site.appearance || null)).catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (!accessAllowed) return;
+    if (!canEnterRoom) return;
     // Checked once — if LiveKit isn't configured on the server this stays
     // false forever and the player below behaves exactly as before.
     api.livekitStatus().then((s) => {
       setPlayback({ enabled: Boolean(s?.enabled), mode: s?.playbackMode || "auto" });
       setLivekitStatus(s || null);
     }).catch(() => {});
-  }, [accessAllowed]);
+  }, [canEnterRoom]);
 
   useEffect(() => {
-    if (authLoading || accessAllowed !== true) return;
+    if (authLoading || !canEnterRoom) return;
     let cancelled = false;
     let timer;
     let pollMs = 3000;
@@ -98,7 +115,7 @@ export default function ChannelPage({ params }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [authLoading, username, accessAllowed]);
+  }, [authLoading, username, canEnterRoom]);
 
   async function refreshAccess() {
     const result = await api.sessionAccess(username);
@@ -115,7 +132,12 @@ export default function ChannelPage({ params }) {
       const result = await api.login(loginForm.username, loginForm.password);
       setUser(result.user);
       const access = await refreshAccess();
-      if (!access.allowed) setAccessError("این دانش‌آموز به این کلاس دسترسی ندارد.");
+      if (!access.allowed) {
+        setAccessError("این کاربر به این کلاس دسترسی ندارد.");
+      } else {
+        if (typeof window !== "undefined") window.sessionStorage.setItem(`ul_class_entered_${username}`, "1");
+        setEnteredClass(true);
+      }
     } catch (error) {
       setAccessError(error.message || "ورود انجام نشد.");
     } finally {
@@ -129,7 +151,11 @@ export default function ChannelPage({ params }) {
     setAccessError("");
     try {
       await api.guestJoin(username, { displayName: guestNameInput.trim(), phone: guestPhone.trim() });
-      await refreshAccess();
+      const access = await refreshAccess();
+      if (access.allowed) {
+        if (typeof window !== "undefined") window.sessionStorage.setItem(`ul_class_entered_${username}`, "1");
+        setEnteredClass(true);
+      }
     } catch (error) {
       setAccessError(error.message || "ورود مهمان انجام نشد.");
     } finally {
@@ -137,8 +163,24 @@ export default function ChannelPage({ params }) {
     }
   }
 
-  if (accessAllowed === false) return (
-    <div dir="rtl" className="spatial-shell flex flex-1 items-center justify-center overflow-hidden px-4 py-10" data-appearance={appearance?.preset || "aurora"} style={{ "--background-darkness": `${(appearance?.backgroundDarkness ?? 52) / 100}`, "--glass-blur": `${appearance?.glassBlur ?? 22}px`, "--glass-opacity": `${(appearance?.glassOpacity ?? 62) / 100}`, "--glow-alpha": `${(appearance?.glowIntensity ?? 55) / 260}` }}>
+  async function handleLeaveClass() {
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(`ul_class_entered_${username}`);
+      if (window.location.search.includes("joined=1")) {
+        window.history.replaceState({}, "", `/channel/${username}`);
+      }
+    }
+    await api.leaveClassSession(username).catch(() => {});
+    setEnteredClass(false);
+    setChannel(null);
+    setGuestInfo(null);
+    setLoginForm({ username: "", password: "" });
+    setAccessError("");
+    await refreshAccess().catch(() => {});
+  }
+
+  if (accessAllowed !== null && (!accessAllowed || !enteredClass)) return (
+    <div dir="rtl" className="spatial-shell fixed inset-0 z-50 flex items-center justify-center overflow-y-auto px-4 py-10" data-appearance={appearance?.preset || "aurora"} style={{ "--background-darkness": `${(appearance?.backgroundDarkness ?? 52) / 100}`, "--glass-blur": `${appearance?.glassBlur ?? 22}px`, "--glass-opacity": `${(appearance?.glassOpacity ?? 62) / 100}`, "--glow-alpha": `${(appearance?.glowIntensity ?? 55) / 260}` }}>
       <div className="relative w-full max-w-2xl">
         <div className="pointer-events-none absolute -inset-12 rounded-2xl bg-cyan-400/10 blur-3xl" />
         <div className="glass-float relative rounded-2xl p-6 sm:p-8">
@@ -257,7 +299,7 @@ export default function ChannelPage({ params }) {
           chatMode={channel.chatMode}
           livekitSettings={livekitStatus?.livekit}
           initialSettings={channel.meeting}
-          onLeave={() => { window.location.href = canManageClass ? "/admin" : "/"; }}
+          onLeave={handleLeaveClass}
         />
       </div>
     );
@@ -277,7 +319,7 @@ export default function ChannelPage({ params }) {
           appearanceStyle={appearanceStyle}
           onModeChange={(mode) => setChannel((current) => ({ ...current, mode }))}
           onChannelPatch={(patch) => setChannel((current) => ({ ...current, ...patch }))}
-          onLeave={() => { window.location.href = canManageClass ? "/admin" : "/"; }}
+          onLeave={handleLeaveClass}
         />
       </div>
     );

@@ -81,6 +81,7 @@ export const api = {
   publicGuest: (channel) => apiFetch(`/api/session/public-guest/${channel}`),
   setPublicGuestName: (channel, name) => apiFetch(`/api/session/guest-name/${channel}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   guestJoin: (channel, payload) => apiFetch(`/api/session/guest/${channel}`, { method: "POST", body: JSON.stringify(typeof payload === "string" ? { phone: payload } : payload) }),
+  leaveClassSession: (channel) => apiFetch(`/api/session/leave/${channel}`, { method: "POST" }),
 
   // --- Master panel (owner) ---
   createAdmin: (username, password) =>
