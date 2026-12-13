@@ -102,6 +102,7 @@ async function loadClass(req, res, next) {
 
 function serializeClass(classDoc, plan = null) {
   const studioEnabled = Boolean(classDoc.studioEnabled);
+  const planAllowsStudio = plan ? Boolean(plan.allowStudioMode) : true;
   const studioAllowed = plan ? isStudioAllowed(classDoc, plan) : studioEnabled;
   return {
     id: classDoc._id,
@@ -116,6 +117,7 @@ function serializeClass(classDoc, plan = null) {
     mode: studioAllowed && classDoc.mode === 'studio' ? 'studio' : 'desktop',
     studioEnabled,
     studioAllowed,
+    planAllowsStudio,
     adminIds: classDoc.adminIds || [],
     presenterUserIds: classDoc.presenterUserIds || [],
     settings: classDoc.settings,
