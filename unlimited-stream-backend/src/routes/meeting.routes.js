@@ -427,6 +427,16 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
     const names = await currentSources(room, identity);
     for (const n of (source === 'screen' ? ['screen', 'screen_audio'] : [source])) { if (action === 'grant') names.add(n); else names.delete(n); }
     await setSources(room, identity, names);
+    if (action === 'revoke-source') {
+      const targetSource = SOURCE[source];
+      const info = await roomService().getParticipant(room, identity).catch(() => null);
+      for (const track of info?.tracks || []) {
+        if (track.source === targetSource && !track.muted) {
+          await roomService().mutePublishedTrack(room, identity, track.sid, true).catch(() => {});
+        }
+      }
+      await broadcast(req.channel, { type: 'force-stop-source', source }, [identity]);
+    }
     // Grant silently unlocks the button in the participant's bottom toolbar without showing an intrusive popup.
   } else if (action === 'presenter') {
     const on = Boolean(req.body.value);

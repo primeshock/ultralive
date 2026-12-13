@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Mic, MicOff, Hand, Signal } from "lucide-react";
+import { Mic, MicOff, Hand, Signal, VideoOff } from "lucide-react";
 
 export function initials(name = "") {
   return (name.trim()[0] || "؟").toUpperCase();
@@ -46,19 +46,20 @@ export function AudioSink({ participants }) {
   );
 }
 
-export function ParticipantTile({ participant, onClick, active, compact = false, zoom = false }) {
+export function ParticipantTile({ participant, onClick, onCloseCamera, active, compact = false, zoom = false, fill = false }) {
   const camera = trackOf(participant, "camera");
   const micOn = Boolean(trackOf(participant, "microphone"));
   const hand = participant.attributes?.hand === "1";
   const staff = participant.identity.startsWith("staff:");
   return (
-    <button
-      type="button"
+    <div
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
       onClick={onClick}
-      className={`group relative isolate aspect-video w-full overflow-hidden rounded-2xl border bg-[var(--s1)] text-right transition ${participant.isSpeaking ? "border-cyan-300/80 ring-2 ring-cyan-300/40" : "border-[var(--line)] hover:border-white/30"} ${active ? "ring-2 ring-[var(--accent-ink)]" : ""}`}
+      className={`group relative isolate w-full overflow-hidden rounded-2xl border bg-[var(--s1)] text-right transition ${fill ? "h-full min-h-[160px]" : "aspect-video"} ${participant.isSpeaking ? "border-cyan-300/80 ring-2 ring-cyan-300/40" : "border-[var(--line)] hover:border-white/30"} ${active ? "ring-2 ring-[var(--accent-ink)]" : ""}`}
     >
       {camera ? (
-        <VideoSurface track={camera} mirror={participant.isLocal} className={zoom ? "scale-[1.1]" : ""} />
+        <VideoSurface track={camera} mirror={participant.isLocal} className={zoom ? "scale-[1.06]" : ""} />
       ) : (
         <div className="grid h-full w-full place-items-center bg-[var(--s1)]">
           <span className={`grid place-items-center rounded-full bg-[var(--s2)] font-semibold text-[var(--ink)] ring-1 ring-white/15 ${compact ? "size-10 text-base" : "size-16 text-2xl"}`}>{initials(participant.name)}</span>
@@ -71,8 +72,20 @@ export function ParticipantTile({ participant, onClick, active, compact = false,
         </span>
         {staff && <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] text-[var(--accent-ink)]">مدیر</span>}
       </div>
-      {hand && <span className="absolute left-2 top-2 grid size-8 place-items-center rounded-full bg-amber-400 text-slate-900"><Hand className="size-4" /></span>}
+      {onCloseCamera && camera && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onCloseCamera(); }}
+          title="بستن دوربین این فرد"
+          aria-label="بستن دوربین این فرد"
+          className="absolute left-2 top-2 z-20 flex items-center gap-1 rounded-lg border border-rose-400/40 bg-rose-600/85 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-lg backdrop-blur-md transition hover:bg-rose-500 group-hover:opacity-100 max-md:opacity-100"
+        >
+          <VideoOff className="size-3.5" />
+          {!compact && <span>بستن دوربین</span>}
+        </button>
+      )}
+      {hand && !onCloseCamera && <span className="absolute left-2 top-2 grid size-8 place-items-center rounded-full bg-amber-400 text-slate-900"><Hand className="size-4" /></span>}
       {participant.connectionQuality === "poor" && <Signal className="absolute right-2 top-2 size-4 text-amber-300" />}
-    </button>
+    </div>
   );
 }

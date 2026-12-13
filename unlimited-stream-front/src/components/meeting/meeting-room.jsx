@@ -220,6 +220,14 @@ function MeetingView({ channel, guest, access, title, organization, organization
       if (pub?.track) localRef.current.unpublishTrack(pub.track, true).catch(() => {});
       else localRef.current?.setMicrophoneEnabled(false).catch(() => {});
     }
+    else if (message.type === "force-stop-source" && !isStaff && message.source) {
+      const src = message.source === "screen" ? "screen_share" : message.source;
+      const pub = localRef.current?.getTrackPublication(src);
+      if (pub?.track) localRef.current.unpublishTrack(pub.track, true).catch(() => {});
+      else if (src === "camera") localRef.current?.setCameraEnabled(false).catch(() => {});
+      else if (src === "microphone") localRef.current?.setMicrophoneEnabled(false).catch(() => {});
+      else if (src === "screen_share") localRef.current?.setScreenShareEnabled(false).catch(() => {});
+    }
     else if (message.type === "presenters") setPresenters(message.list || []);
     else if (message.type === "board-writers") setBoardWriters(message.list || []);
     else if (message.type === "reaction" && message.emoji) {
@@ -311,7 +319,46 @@ function MeetingView({ channel, guest, access, title, organization, organization
       ),
     });
   }
-  if (camMax && withCamera.length > 0) panels.unshift({ id: "cameras", title: `دوربین‌ها (${withCamera.length})`, node: <div className="absolute inset-0 overflow-y-auto p-2"><div className={`grid gap-2 ${withCamera.length === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"}`}>{withCamera.map((p) => <ParticipantTile key={p.identity} zoom participant={p} />)}</div></div>, onClose: () => setCamMax(false), closeLabel: "برگرداندن به کنار" });
+  const closeParticipantCamera = useCallback(async (targetId) => {
+    try {
+      await api.meetingParticipantAction(channel, targetId, { action: "revoke-source", source: "camera" });
+      flash("دوربین کاربر بسته شد.");
+    } catch (e) {
+      flash(e.message || "بستن دوربین انجام نشد.");
+    }
+  }, [channel, flash]);
+
+  const camGridCls =
+    withCamera.length <= 1 ? "grid-cols-1 grid-rows-1 h-full"
+    : withCamera.length === 2 ? "grid-cols-1 md:grid-cols-2 md:grid-rows-1 h-full"
+    : withCamera.length <= 4 ? "grid-cols-1 sm:grid-cols-2 sm:grid-rows-2 h-full"
+    : withCamera.length <= 6 ? "grid-cols-2 lg:grid-cols-3 lg:grid-rows-2 h-full"
+    : withCamera.length <= 9 ? "grid-cols-2 sm:grid-cols-3 sm:grid-rows-3 h-full"
+    : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 auto-rows-[minmax(180px,1fr)]";
+
+  if (camMax && withCamera.length > 0) {
+    panels.unshift({
+      id: "cameras",
+      title: `دوربین‌ها (${withCamera.length})`,
+      node: (
+        <div className="absolute inset-0 overflow-y-auto p-2">
+          <div className={`grid gap-2 ${camGridCls}`}>
+            {withCamera.map((p) => (
+              <ParticipantTile
+                key={p.identity}
+                zoom
+                fill={withCamera.length <= 9}
+                participant={p}
+                onCloseCamera={isStaff && !p.isLocal && !p.identity.startsWith("staff:") ? () => closeParticipantCamera(p.identity) : undefined}
+              />
+            ))}
+          </div>
+        </div>
+      ),
+      onClose: () => setCamMax(false),
+      closeLabel: "برگرداندن به کنار",
+    });
+  }
   const presenting = panels.some((p) => p.id !== "cameras");
   const drawable = canDrawBoard && (stage.boardOpen || Boolean(stage.content && stage.content.mime === "application/pdf"));
 
@@ -491,7 +538,15 @@ function MeetingView({ channel, guest, access, title, organization, organization
                   <Tip label="بزرگ کردن"><button onClick={() => setCamMax(true)} aria-label="بزرگ کردن دوربین‌ها" className="grid size-6 place-items-center rounded-md text-[var(--ink-2)] transition hover:bg-[var(--s2)] hover:text-white"><Maximize2 className="size-3.5" /></button></Tip>
                 </header>
                 <div className={`grid max-h-[36vh] gap-1.5 overflow-y-auto p-1.5 pt-0 ${withCamera.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
-                  {withCamera.map((p) => <ParticipantTile key={p.identity} compact zoom participant={p} />)}
+                  {withCamera.map((p) => (
+                    <ParticipantTile
+                      key={p.identity}
+                      compact
+                      zoom
+                      participant={p}
+                      onCloseCamera={isStaff && !p.isLocal && !p.identity.startsWith("staff:") ? () => closeParticipantCamera(p.identity) : undefined}
+                    />
+                  ))}
                 </div>
               </section>
             )}
