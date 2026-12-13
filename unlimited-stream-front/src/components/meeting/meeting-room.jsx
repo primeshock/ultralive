@@ -151,7 +151,7 @@ export function MeetingRoom(props) {
 }
 
 function MeetingView({ channel, guest, access, title, organization, organizationLogo, appearance, appearanceStyle, mode, studioAllowed: initialStudioAllowed = false, maxConcurrentWebcams: initialMaxWebcams = 4, onModeChange, isStaff, chatEnabled, chatMode: initialChatMode, initialSettings, onLeave, session, bus }) {
-  const [settings, setSettings] = useState({ showParticipantsToStudents: initialSettings?.showParticipantsToStudents !== false, studentsMayRaiseHand: initialSettings?.studentsMayRaiseHand !== false, allowAllMicrophones: Boolean(initialSettings?.allowAllMicrophones), roomLocked: Boolean(initialSettings?.roomLocked), reactionsEnabled: initialSettings?.reactionsEnabled !== false });
+  const [settings, setSettings] = useState({ showParticipantsToStudents: initialSettings?.showParticipantsToStudents !== false, studentsMayRaiseHand: initialSettings?.studentsMayRaiseHand !== false, allowAllMicrophones: Boolean(initialSettings?.allowAllMicrophones), roomLocked: Boolean(initialSettings?.roomLocked), reactionsEnabled: initialSettings?.reactionsEnabled !== false, allowGuestRename: initialSettings?.allowGuestRename !== false });
   const [studioAllowed, setStudioAllowed] = useState(Boolean(initialStudioAllowed));
   const [maxWebcams, setMaxWebcams] = useState(initialMaxWebcams || 4);
   const [monitorOpen, setMonitorOpen] = useState(false);
@@ -164,6 +164,8 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [request, setRequest] = useState(null);
   const [endsAt, setEndsAt] = useState(null);
   const [ended, setEnded] = useState(false);
+  const [kicked, setKicked] = useState(null); // null | { banned: boolean }
+  const [forcedName, setForcedName] = useState("");
   const [pdfDoc, setPdfDoc] = useState(null);
   const [pdfProgress, setPdfProgress] = useState(0);
   const [boardMax, setBoardMax] = useState(1);
@@ -192,7 +194,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
 
   const flash = useCallback((text, ms = 4000) => { setNotice(text); setTimeout(() => setNotice(null), ms); }, []);
   const applyState = useCallback((state) => {
-    setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand, allowAllMicrophones: Boolean(state.settings.allowAllMicrophones), roomLocked: Boolean(state.settings.roomLocked), reactionsEnabled: state.settings.reactionsEnabled !== false }));
+    setSettings((cur) => ({ ...cur, showParticipantsToStudents: state.settings.showParticipantsToStudents, studentsMayRaiseHand: state.settings.studentsMayRaiseHand, allowAllMicrophones: Boolean(state.settings.allowAllMicrophones), roomLocked: Boolean(state.settings.roomLocked), reactionsEnabled: state.settings.reactionsEnabled !== false, allowGuestRename: state.settings.allowGuestRename !== false }));
     if (typeof state.studioAllowed === "boolean") setStudioAllowed(state.studioAllowed);
     if (typeof state.maxConcurrentWebcams === "number") setMaxWebcams(state.maxConcurrentWebcams);
     setStage({ ...EMPTY_STAGE, ...state.settings.stage });
@@ -239,6 +241,12 @@ function MeetingView({ channel, guest, access, title, organization, organization
     else if (message.type === "files") refresh();
     else if (message.type === "ending") setEndsAt(message.endsAt || null);
     else if (message.type === "ended") setEnded(true);
+    else if (message.type === "renamed" && message.name) setForcedName(message.name);
+    else if (message.type === "kicked") {
+      setKicked({ banned: Boolean(message.banned) });
+      roomRef.current?.disconnect();
+      api.leaveClassSession(channel).catch(() => {});
+    }
   }, [store, onModeChange, isStaff, refresh]);
 
   const { room, state, error } = session;
@@ -472,6 +480,18 @@ function MeetingView({ channel, guest, access, title, organization, organization
   if (state === "failed") {
     return <div className="grid h-full place-items-center p-8 text-center text-white"><div><WifiOff className="mx-auto mb-3 size-8 text-rose-300" /><p className="font-medium">اتصال به کلاس برقرار نشد</p><p className="mt-1 text-sm text-[var(--ink-3)]">{error}</p><div className="mt-4 flex flex-wrap items-center justify-center gap-3"><button onClick={() => window.location.reload()} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm">تلاش دوباره</button>{isStaff && <ModeSwitch channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onModeChange} />}</div></div></div>;
   }
+  if (kicked) {
+    return (
+      <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center px-4 text-center text-white">
+        <div className="room-float w-full max-w-sm space-y-4 rounded-2xl p-6">
+          <PhoneOff className="mx-auto size-10 text-rose-400" />
+          <h2 className="text-lg font-semibold">{kicked.banned ? "شما از این کلاس مسدود شدید" : "شما از کلاس خارج شدید"}</h2>
+          <p className="text-sm text-[var(--ink-2)]">{kicked.banned ? "مدیر کلاس دسترسی شما به این کلاس را مسدود کرده است." : "توسط مدیر کلاس از اتاق خارج شدید."}</p>
+          <button onClick={onLeave} className="w-full rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-white hover:bg-[var(--accent-hover)]">بازگشت به صفحهٔ ورود</button>
+        </div>
+      </div>
+    );
+  }
   if (ended) {
     return <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center text-center text-white"><div><PhoneOff className="mx-auto mb-4 size-10 text-[var(--accent-ink)]" /><h2 className="text-lg font-semibold">کلاس به پایان رسید</h2><p className="mt-1 text-sm text-[var(--ink-2)]">از حضور شما سپاسگزاریم.</p><button onClick={onLeave} className="mt-5 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium">خروج</button></div></div>;
   }
@@ -515,9 +535,21 @@ function MeetingView({ channel, guest, access, title, organization, organization
     </span>
   );
 
+  const effectiveGuest = guest
+    ? {
+        ...guest,
+        name: forcedName || local?.name || guest.name,
+        canRename: settings.allowGuestRename !== false,
+        onRename: async (next) => {
+          await guest.onRename?.(next);
+          setForcedName(next);
+        },
+      }
+    : null;
+
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
-      <RoomHeader guest={guest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
+      <RoomHeader guest={effectiveGuest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
         <Tip label="عیب‌یابی صدا، تصویر و نویزکنسلینگ">
           <button type="button" onClick={() => setDeviceTestOpen(true)} aria-label="عیب‌یابی صدا و تصویر" className="glass-btn grid size-8 place-items-center rounded-lg text-white transition">
             <AudioWaveform className="size-4" />

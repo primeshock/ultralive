@@ -39,6 +39,7 @@ const mini = "grid size-6 place-items-center rounded-md bg-[var(--s2)] text-[var
 export function ParticipantRow({ channel, data, isStaff, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [kickMenuOpen, setKickMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(data.name || "");
   const [copiedIp, setCopiedIp] = useState(false);
@@ -204,7 +205,43 @@ export function ParticipantRow({ channel, data, isStaff, onChanged }) {
             <Crown className="size-3" />
             <span>ارائه‌دهنده</span>
           </button>
-          <button disabled={busy} title="حذف از کلاس" onClick={() => act({ action: "kick" })} className="ms-auto grid size-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 disabled:opacity-40"><UserX className="size-3.5" /></button>
+          <div className="relative ms-auto">
+            <button
+              type="button"
+              disabled={busy}
+              title="اخراج یا مسدودسازی کاربر"
+              aria-label="اخراج یا مسدودسازی کاربر"
+              onClick={() => setKickMenuOpen((o) => !o)}
+              className={`grid size-6 place-items-center rounded-md transition disabled:opacity-40 ${kickMenuOpen ? "bg-rose-500 text-white" : "bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"}`}
+            >
+              <UserX className="size-3.5" />
+            </button>
+            {kickMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setKickMenuOpen(false)} aria-hidden />
+                <div className="room-float absolute left-0 top-7 z-40 w-40 divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-rose-500/30 p-1 text-right shadow-xl">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => { setKickMenuOpen(false); void act({ action: "kick" }); }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-400/20"
+                  >
+                    <UserX className="size-3 shrink-0" />
+                    <span>بیرون انداختن</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => { setKickMenuOpen(false); void act({ action: "ban" }); }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/25 hover:text-rose-100"
+                  >
+                    <X className="size-3 shrink-0" />
+                    <span>مسدود کردن (بن)</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

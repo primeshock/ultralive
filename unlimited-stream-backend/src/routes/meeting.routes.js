@@ -108,6 +108,7 @@ function meetingSettings(target) {
     allowAllMicrophones: Boolean(s.allowAllMicrophones),
     roomLocked: Boolean(s.roomLocked),
     reactionsEnabled: s.reactionsEnabled !== false,
+    allowGuestRename: target.allowGuestRename !== false,
     stage: { content: s.stage?.content || null, boardOpen: Boolean(s.stage?.boardOpen), page: s.stage?.page || 1, boardPage: s.stage?.boardPage || 1 },
   };
 }
@@ -146,6 +147,9 @@ router.post('/:channel/settings', loadTarget, requireStaff, requireClass, async 
   const prevAllowAllMics = Boolean(settings.allowAllMicrophones);
   for (const key of ['showParticipantsToStudents', 'studentsMayRaiseHand', 'allowAllMicrophones', 'roomLocked', 'reactionsEnabled']) {
     if (typeof body[key] === 'boolean') settings[key] = body[key];
+  }
+  if (typeof body.allowGuestRename === 'boolean') {
+    req.target.allowGuestRename = body.allowGuestRename;
   }
   req.target.settings = settings;
   req.target.markModified('settings');
@@ -394,6 +398,7 @@ router.patch('/:channel/participants/:identity/rename', loadTarget, requireStaff
     await RoomSession.updateOne({ channel: req.channel, externalUserId: extId }, { $set: { displayName: name } }).catch(() => {});
   }
   setParticipantMeta(req.channel, identity, { displayName: name });
+  await broadcast(req.channel, { type: 'renamed', name }, [identity]);
   res.json({ ok: true, identity, name });
 });
 
@@ -459,8 +464,32 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
   } else if (action === 'revoke') {
     const fallbackSources = req.target.settings?.allowAllMicrophones ? ['microphone'] : [];
     await setSources(room, identity, fallbackSources);
-  } else if (action === 'kick') {
-    await roomService().removeParticipant(room, identity);
+  } else if (action === 'kick' || action === 'ban') {
+    const isBan = action === 'ban';
+    const extId = identity.startsWith('student:') ? identity.slice('student:'.length) : identity;
+    if (isBan && extId) {
+      const Moderation = require('../models/Moderation');
+      await Moderation.findOneAndUpdate(
+        { channel: req.channel, externalUserId: extId, type: 'ban' },
+        {
+          channel: req.channel,
+          classId: isClassTarget(req.target) ? req.target._id : null,
+          organizationId: req.target.organizationId || null,
+          externalUserId: extId,
+          type: 'ban',
+          scope: 'permanent',
+          reason: 'مسدودسازی توسط مدیر کلاس',
+          expiresAt: null,
+          createdBy: req.user?._id || null,
+        },
+        { upsert: true, new: true }
+      ).catch(() => {});
+    }
+    if (extId) {
+      await RoomSession.deleteMany({ channel: req.channel, externalUserId: extId }).catch(() => {});
+    }
+    await broadcast(req.channel, { type: 'kicked', banned: isBan }, [identity]);
+    await roomService().removeParticipant(room, identity).catch(() => {});
   } else if (action === 'lower-hand') {
     await roomService().updateParticipant(room, identity, { attributes: { hand: '0', handAt: '0' } }).catch(() => {});
     await broadcast(req.channel, { type: 'lower-hand' }, [identity]);

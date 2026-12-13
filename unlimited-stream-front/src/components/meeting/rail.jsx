@@ -351,6 +351,7 @@ export function ClassSettingsButton({ channel, settings, mode, studioAllowed = t
           {studioAllowed && <div className="pb-2.5"><ModeSwitch className="flex w-full" channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onMode} /></div>}
           <Toggle checked={settings.showParticipantsToStudents} onChange={(v) => onSettings({ showParticipantsToStudents: v })} label="نمایش فهرست افراد به دانش‌آموز" />
           <Toggle checked={settings.studentsMayRaiseHand} onChange={(v) => onSettings({ studentsMayRaiseHand: v })} label="اجازهٔ بالا بردن دست" />
+          <Toggle checked={settings.allowGuestRename !== false} onChange={(v) => onSettings({ allowGuestRename: v })} label="اجازهٔ تغییر نام توسط مهمان" />
           {includeEndSession && (
             <div className="mt-3 px-0.5">
               <p className="mb-2 flex items-center gap-1.5 px-1 text-xs font-semibold text-rose-200"><Timer className="size-3.5" />پایان جلسه</p>
