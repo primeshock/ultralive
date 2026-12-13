@@ -252,6 +252,8 @@ async function finishClass(channel, target) {
         stage: { content: null, boardOpen: false, page: 1, boardPage: 1 },
         boardWriters: [],
         presenters: permanentPresenters,
+        allowAllMicrophones: false,
+        roomLocked: false,
       };
       classDoc.markModified('settings');
       classDoc.isLive = false;

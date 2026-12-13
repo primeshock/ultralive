@@ -58,9 +58,10 @@ function Left({ closesAt, onExpired }) {
   return <span className="flex items-center gap-1 rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-amber-200 ring-1 ring-inset ring-amber-300/25" dir="ltr"><Timer className="size-3" />{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</span>;
 }
 
-function Bars({ poll, audience, isStaff }) {
+function Bars({ poll, audience, isStaff, canVote = false, pick = null, onPick, onVote }) {
   const total = poll.options.reduce((a, o) => a + o.count, 0);
   const showCorrect = poll.mode === "quiz" && (poll.revealed || isStaff);
+  const denom = Math.max(audience, total);
   let cursor = 0;
   const donut = poll.options.map((o, i) => { const from = total ? (cursor / total) * 360 : 0; cursor += o.count; return `${COLORS[i % COLORS.length]} ${from}deg ${total ? (cursor / total) * 360 : 360}deg`; }).join(",");
   return (
@@ -69,25 +70,42 @@ function Bars({ poll, audience, isStaff }) {
         <span className="size-8 shrink-0 rounded-full taste-skill-ignore" style={{ background: total ? `conic-gradient(${donut})` : "rgba(255,255,255,.14)" }}>
           <span className="m-[6px] grid size-[20px] place-items-center rounded-full bg-slate-950 text-[10px] font-semibold tabular-nums text-white">{total}</span>
         </span>
-        <p className="text-[11px] leading-4 text-slate-300">{total} رأی{isStaff && audience > 0 ? ` از ${audience} نفر (${Math.round((total / audience) * 100)}٪)` : ""}</p>
+        <p className="text-[11px] leading-4 text-slate-300">{total} رأی{isStaff && denom > 0 ? ` از ${denom} نفر (${Math.min(100, Math.round((total / denom) * 100))}٪)` : ""}</p>
       </div>
       {poll.options.map((o, i) => {
         const pct = total ? Math.round((o.count / total) * 100) : 0;
         const isRight = showCorrect && o.isCorrect;
-        return (
-          <div key={o.id} className={`relative overflow-hidden rounded-lg border px-2 py-1 backdrop-blur-sm ${isRight ? "border-emerald-400/40 bg-emerald-500/15" : "border-white/10 bg-slate-900/55"}`}>
-            <span className="absolute inset-y-0 right-0 opacity-30 transition-[width] duration-300" style={{ width: `${pct}%`, background: isRight ? "#10b981" : COLORS[i % COLORS.length] }} />
-            <span className="relative flex items-center justify-between gap-2 text-xs">
-              <span className="flex min-w-0 items-center gap-1 truncate text-white">
-                {isRight && <Check className="size-3.5 shrink-0 text-emerald-300" />}
-                <span className="truncate">{o.text}</span>
-                {poll.voted === o.id && <span className="shrink-0 text-[10px] text-sky-300">(شما)</span>}
-              </span>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-200" dir="ltr">{o.count} · {pct}%</span>
+        const picked = canVote && pick === o.id;
+        const rowCls = `relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-xl border px-2.5 py-1.5 text-start text-xs backdrop-blur-sm transition ${
+          picked
+            ? "border-sky-400/75 bg-sky-400/20"
+            : isRight
+              ? "border-emerald-400/40 bg-emerald-500/15"
+              : "border-white/10 bg-slate-900/55"
+        } ${canVote ? "cursor-pointer hover:border-sky-300/50 hover:bg-slate-900/75" : ""}`;
+        const inner = (
+          <>
+            <span className="pointer-events-none absolute inset-y-0 right-0 opacity-30 transition-[width] duration-300" style={{ width: `${pct}%`, background: isRight ? "#10b981" : COLORS[i % COLORS.length] }} />
+            <span className="relative flex min-w-0 items-center gap-1.5 truncate text-white">
+              {canVote && <span className={`size-3 shrink-0 rounded-full border ${picked ? "border-sky-300 bg-sky-400" : "border-white/35"}`} />}
+              {isRight && <Check className="size-3.5 shrink-0 text-emerald-300" />}
+              <span className="truncate">{o.text}</span>
+              {poll.voted === o.id && <span className="shrink-0 text-[10px] text-sky-300">(شما)</span>}
             </span>
-          </div>
+            <span className="relative shrink-0 font-mono text-[11px] tabular-nums text-slate-200" dir="ltr">{o.count} · {pct}%</span>
+          </>
+        );
+        return canVote ? (
+          <button key={o.id} type="button" onClick={() => onPick?.(o.id)} className={rowCls}>{inner}</button>
+        ) : (
+          <div key={o.id} className={rowCls}>{inner}</div>
         );
       })}
+      {canVote && pick && (
+        <button type="button" onClick={onVote} className="mt-1 w-full rounded-xl bg-sky-500 py-1.5 text-xs font-medium text-white transition hover:bg-sky-400">
+          ثبت پاسخ
+        </button>
+      )}
     </div>
   );
 }
@@ -236,8 +254,18 @@ export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, 
         <>
           <p className="mb-2 text-[13px] font-medium leading-5 text-white">{poll.question}</p>
 
-          {!finished && !poll.voted && (
-            <div className="mb-2 space-y-1">
+          {resultsVisible && poll.hasResults ? (
+            <Bars
+              poll={poll}
+              audience={audience}
+              isStaff={isStaff}
+              canVote={!finished && !poll.voted}
+              pick={pick}
+              onPick={setPick}
+              onVote={vote}
+            />
+          ) : !finished && !poll.voted ? (
+            <div className="mb-1 space-y-1">
               {poll.options.map((o) => (
                 <button key={o.id} onClick={() => setPick(o.id)} className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-start text-xs transition ${pick === o.id ? "border-sky-400/60 bg-sky-400/20 text-white" : "border-white/10 bg-slate-900/55 text-slate-100 hover:bg-slate-900/80"}`}>
                   <span className={`size-3 shrink-0 rounded-full border ${pick === o.id ? "border-sky-400 bg-sky-400" : "border-white/35"}`} />{o.text}
@@ -245,10 +273,6 @@ export function ClassPoll({ channel, isStaff, audience = 0, tick = 0, onChange, 
               ))}
               <button disabled={!pick} onClick={vote} className="w-full rounded-xl bg-sky-500 py-1.5 text-xs font-medium text-white transition hover:bg-sky-400 disabled:opacity-40">ثبت پاسخ</button>
             </div>
-          )}
-
-          {resultsVisible && poll.hasResults ? (
-            <Bars poll={poll} audience={audience} isStaff={isStaff} />
           ) : (poll.voted || finished) && !isStaff ? (
             <p className="rounded-lg bg-slate-900/50 px-2.5 py-1.5 text-[11px] text-slate-300">{finished ? "رأی‌گیری به پایان رسید." : "پاسخ شما ثبت شد؛ نتیجه پس از پایان نمایش داده می‌شود."}</p>
           ) : null}
