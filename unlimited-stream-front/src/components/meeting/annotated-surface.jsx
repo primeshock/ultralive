@@ -14,15 +14,22 @@ const TOOLS = [
   ["line", Minus, "خط"], ["rect", Square, "مستطیل"], ["ellipse", Circle, "بیضی"], ["arrow", MoveUpRight, "فلش"], ["text", Type, "متن"],
 ];
 
-// Only the pages that are actually shown are fetched (HTTP range requests), so a 300-page PDF opens instantly.
+// Fetch PDF with credentials as ArrayBuffer so it works reliably behind any proxy/TLS/HTTP2 setup.
 const pdfCache = new Map();
 export async function loadPdf(url) {
   if (!pdfCache.has(url)) {
-    pdfCache.set(url, (async () => {
+    const promise = (async () => {
       const pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-      return pdfjs.getDocument({ url: `${API_URL}${url}`, withCredentials: true, disableAutoFetch: true, rangeChunkSize: 262144 }).promise;
-    })());
+      const res = await fetch(`${API_URL}${url}`, { credentials: "include" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = new Uint8Array(await res.arrayBuffer());
+      return pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+    })().catch((err) => {
+      pdfCache.delete(url);
+      throw err;
+    });
+    pdfCache.set(url, promise);
   }
   return pdfCache.get(url);
 }
@@ -121,19 +128,32 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
   // base layer: PDF page or paper
   useEffect(() => {
     let cancelled = false;
+    let renderTask = null;
     const base = baseRef.current;
     if (!base || !fit.w) return undefined;
     base.width = pxW; base.height = pxH;
     const ctx = base.getContext("2d");
-    if (!pdf?.doc) { ctx.fillStyle = "#f8fafc"; ctx.fillRect(0, 0, pxW, pxH); return undefined; }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pxW, pxH);
+    if (!pdf?.doc) {
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, 0, pxW, pxH);
+      return undefined;
+    }
     pdf.doc.getPage(pdf.page).then((page) => {
       if (cancelled) return;
       const vpt = page.getViewport({ scale: 1 });
       const nextRatio = vpt.height / vpt.width;
       if (Math.abs(nextRatio - ratio) > 0.001) { setRatio(nextRatio); return; }
-      page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: pxW / vpt.width }), canvas: base }).promise.catch(() => {});
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, pxW, pxH);
+      renderTask = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: pxW / vpt.width }), canvas: base });
+      renderTask.promise.catch(() => {});
     }).catch(() => {});
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      try { renderTask?.cancel(); } catch { /* ignore */ }
+    };
   }, [pdf?.doc, pdf?.page, pxW, pxH, ratio, fit.w]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // load persisted strokes once per key
@@ -309,6 +329,11 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, canDraw, publi
           <div className="absolute left-0 top-0 will-change-transform" style={{ width: W, height: H, transform: `translate(${tx}px, ${ty}px)` }}>
             <canvas ref={baseRef} className="absolute inset-0 h-full w-full" />
             <canvas ref={inkRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={leavePointer} className={`absolute inset-0 h-full w-full ${panCursor}`} style={{ touchAction: "none" }} />
+            {boardKey.startsWith("file:") && !pdf?.doc && (
+              <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-slate-950/35 text-xs font-medium text-white backdrop-blur-[2px]">
+                در حال بارگذاری فایل PDF...
+              </div>
+            )}
             {activeLaser && (
               <span
                 aria-hidden
