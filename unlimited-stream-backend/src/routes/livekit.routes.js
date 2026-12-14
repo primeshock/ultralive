@@ -68,10 +68,9 @@ router.get('/token', async (req, res) => {
       const user = await User.findById(payload.sub);
       req.user = user;
       await new Promise((resolve, reject) => loadOrganizationContext(req, res, (error) => error ? reject(error) : resolve()));
-      const canAccess = user && (isClassTarget(target)
-        ? canManageStreamTarget(req, target)
-        : user.role === 'owner' || (user.role === 'admin' && String(target.managedBy) === String(user._id)));
-      if (user && canAccess) {
+      const { resolveClassRole } = require('../utils/rbac');
+      const resolved = resolveClassRole(user, target, { orgContext: req.organizationContext || null });
+      if (user && resolved.isStaff) {
         const deviceId = req.cookies?.[`device_${channel}`] || crypto.randomUUID();
         if (allowMultipleDevices) res.cookie(`device_${channel}`, deviceId, deviceCookieOpts);
         const staffSubId = buildDeviceIdentity(user._id.toString(), deviceId, allowMultipleDevices);

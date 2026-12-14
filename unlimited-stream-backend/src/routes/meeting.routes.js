@@ -47,6 +47,8 @@ async function loadTarget(req, res, next) {
   req.channel = channel;
   req.target = target;
   req.isStaff = false;
+  req.classRole = null;
+  let resolvedRole = null;
   let hasExplicitRoomSession = false;
   if (req.cookies?.[`room_session_${channel}`]) {
     try {
@@ -62,7 +64,10 @@ async function loadTarget(req, res, next) {
         if (user && user.status !== 'DISABLED') {
           req.user = user;
           await new Promise((resolve, reject) => loadOrganizationContext(req, res, (e) => (e ? reject(e) : resolve())));
-          req.isStaff = isClassTarget(target) ? canManageStreamTarget(req, target) : false;
+          const { resolveClassRole } = require('../utils/rbac');
+          resolvedRole = resolveClassRole(user, target, { orgContext: req.organizationContext || null });
+          req.isStaff = resolvedRole.isStaff;
+          req.classRole = resolvedRole.classRole;
         }
       }
     } catch { /* not a staff login */ }
@@ -71,7 +76,10 @@ async function loadTarget(req, res, next) {
   const { stripDeviceSuffix } = require('../utils/multiDevice');
   const baseId = req.identity ? stripDeviceSuffix(req.identity) : null;
   const presenters = target.settings?.presenters || [];
-  req.isPresenter = Boolean(req.identity && (presenters.includes(req.identity) || (baseId && presenters.includes(baseId))));
+  req.isPresenter = Boolean(
+    resolvedRole?.isPresenter ||
+    (req.identity && (presenters.includes(req.identity) || (baseId && presenters.includes(baseId))))
+  );
   next();
 }
 
@@ -137,9 +145,10 @@ function meetingSettings(target) {
 // ---- state & settings ----------------------------------------------------
 router.get('/:channel/state', loadTarget, requireViewer, async (req, res) => {
   const manager = req.isStaff || req.isPresenter;
-  if (req.isStaff && isClassTarget(req.target) && !req.target.sessionActive) {
-    await markSessionActive(req.channel).catch(() => {});
+  if (req.isStaff && isClassTarget(req.target) && (!req.target.sessionActive || !req.target.sessionOpenedAt)) {
+    const startedAtMs = await markSessionActive(req.channel).catch(() => null);
     req.target.sessionActive = true;
+    if (startedAtMs && !req.target.sessionOpenedAt) req.target.sessionOpenedAt = new Date(startedAtMs);
   }
   const [files, activeRecording, planInfo] = await Promise.all([
     isClassTarget(req.target) ? ClassFile.find({ classSlug: req.channel, ...(manager ? {} : { studentVisible: true }) }).sort({ createdAt: -1 }).limit(200) : [],
@@ -149,13 +158,18 @@ router.get('/:channel/state', loadTarget, requireViewer, async (req, res) => {
   const recording = Boolean(activeRecording);
   const studioAllowed = isClassTarget(req.target) ? isStudioAllowed(req.target, planInfo.plan) : true;
   const effectiveMode = studioAllowed && req.target.mode === 'studio' ? 'studio' : 'desktop';
+  const classStartedAt = req.target.sessionOpenedAt ? new Date(req.target.sessionOpenedAt).getTime() : null;
   res.json({
     mode: effectiveMode,
     studioAllowed,
     maxConcurrentWebcams: planInfo.plan.maxConcurrentWebcams,
     allowRecording: Boolean(planInfo.plan.allowRecording),
     sessionActive: Boolean(req.target.sessionActive),
+    classStartedAt,
+    serverNow: Date.now(),
     isStaff: req.isStaff,
+    isPresenter: req.isPresenter,
+    classRole: req.classRole || (req.isPresenter ? 'presenter' : 'student'),
     presenters: req.target.settings?.presenters || [],
     boardWriters: req.target.settings?.boardWriters || [],
     identity: req.identity,

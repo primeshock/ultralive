@@ -357,14 +357,8 @@ export default function ChannelPage({ params }) {
 
   const useLiveKit = playback.enabled || playback.mode === "livekit";
   const isGuestMode = Boolean(guestInfo?.guest);
-  const canManageClass = !isGuestMode && Boolean(user && [
-    "admin",
-    "owner",
-    "SUPER_OWNER",
-    "ORGANIZATION_OWNER",
-    "ADMIN_L1",
-    "ADMIN_L2",
-  ].includes(user.role));
+  // Server-authoritative per-classroom staff flag (never guessed from global user.role).
+  const canManageClass = !isGuestMode && Boolean(accessOptions?.isStaff);
 
   async function handleChatMode(mode) {
     await api.setChatMode(username, mode);

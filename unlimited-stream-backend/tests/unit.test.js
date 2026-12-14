@@ -11,6 +11,7 @@ const { canManageStreamTarget } = require('../src/utils/streamTarget');
 const { signRoomSession, verifyRoomSession, verifyWpToken } = require('../src/utils/joinToken');
 const { evaluateEmptyTimeout, EMPTY_TIMEOUT_MS, isRealParticipant, withEndLock } = require('../src/services/classLifecycle');
 const { buildDeviceIdentity, stripDeviceSuffix, allocateDisplayName, clearReservationsForTest } = require('../src/utils/multiDevice');
+const { resolveClassRole } = require('../src/utils/rbac');
 const crypto = require('node:crypto');
 
 test('orgPlan: sanitizes and clamps quotas safely', () => {
@@ -149,4 +150,72 @@ test('multiDevice: generates independent device identities and race-safe numbere
     ],
   });
   assert.equal(reused, 'Guest 2');
+});
+
+test('rbac: enforces strict classroom-level isolation, presenter separation, and multi-tenant boundaries', () => {
+  const classA = {
+    constructor: { modelName: 'Class' },
+    slug: 'class_a',
+    organizationId: 'org-1',
+    adminIds: ['admin-a', 'admin-shared'],
+    presenterUserIds: ['pres-a', 'dual-user'],
+  };
+  const classB = {
+    constructor: { modelName: 'Class' },
+    slug: 'class_b',
+    organizationId: 'org-1',
+    adminIds: ['admin-b', 'dual-user'],
+    presenterUserIds: ['pres-b'],
+  };
+  const classC = {
+    constructor: { modelName: 'Class' },
+    slug: 'class_c',
+    organizationId: 'org-1',
+    adminIds: [],
+    presenterUserIds: [],
+  };
+  const classOtherOrg = {
+    constructor: { modelName: 'Class' },
+    slug: 'class_other',
+    organizationId: 'org-2',
+    adminIds: ['admin-a'],
+    presenterUserIds: [],
+  };
+
+  // 1. Classroom A admin -> allowed in Class A, strictly DENIED in Class B
+  const adminA = { _id: 'admin-a', role: 'ADMIN_L2', organizationId: 'org-1', status: 'ACTIVE' };
+  assert.deepEqual(resolveClassRole(adminA, classA), { allowed: true, classRole: 'class_admin', isStaff: true, isPresenter: false, canManageSettings: true });
+  assert.equal(resolveClassRole(adminA, classB).allowed, false);
+  assert.equal(resolveClassRole(adminA, classB).isStaff, false);
+  assert.equal(resolveClassRole(adminA, classOtherOrg).allowed, false);
+
+  // 2. Classroom A presenter -> presenter in Class A (NO staff/admin rights), strictly DENIED in Class B
+  const presA = { _id: 'pres-a', role: 'PRESENTER', organizationId: 'org-1', status: 'ACTIVE' };
+  assert.deepEqual(resolveClassRole(presA, classA), { allowed: true, classRole: 'presenter', isStaff: false, isPresenter: true, canManageSettings: false });
+  assert.equal(resolveClassRole(presA, classB).allowed, false);
+
+  // 3. System admins (SUPER_OWNER, ORGANIZATION_OWNER, ADMIN_L1) -> authorized in own org, denied in other org
+  const orgAdmin = { _id: 'sys-1', role: 'ADMIN_L1', organizationId: 'org-1', status: 'ACTIVE' };
+  assert.equal(resolveClassRole(orgAdmin, classA).classRole, 'system_admin');
+  assert.equal(resolveClassRole(orgAdmin, classB).isStaff, true);
+  assert.equal(resolveClassRole(orgAdmin, classOtherOrg).allowed, false);
+
+  const superAdmin = { _id: 'super-1', role: 'SUPER_OWNER', status: 'ACTIVE' };
+  assert.equal(resolveClassRole(superAdmin, classOtherOrg).isStaff, true);
+
+  // 4. Same user has different roles in different classrooms (Presenter in A, Admin in B, Denied in C)
+  const dualUser = { _id: 'dual-user', role: 'ADMIN_L2', organizationId: 'org-1', status: 'ACTIVE' };
+  assert.equal(resolveClassRole(dualUser, classA).classRole, 'presenter');
+  assert.equal(resolveClassRole(dualUser, classA).isStaff, false);
+  assert.equal(resolveClassRole(dualUser, classB).classRole, 'class_admin');
+  assert.equal(resolveClassRole(dualUser, classB).isStaff, true);
+  assert.equal(resolveClassRole(dualUser, classC).allowed, false);
+
+  // 5. Multiple administrators manage the same classroom
+  const sharedAdmin = { _id: 'admin-shared', role: 'ADMIN_L2', organizationId: 'org-1', status: 'ACTIVE' };
+  assert.equal(resolveClassRole(sharedAdmin, classA).isStaff, true);
+
+  // 6. Disabled user is always denied even if still listed in adminIds
+  const disabledAdmin = { _id: 'admin-a', role: 'ADMIN_L2', organizationId: 'org-1', status: 'DISABLED' };
+  assert.equal(resolveClassRole(disabledAdmin, classA).allowed, false);
 });

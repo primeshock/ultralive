@@ -215,8 +215,40 @@ router.get('/access/:channel', async (req, res) => {
   }
 
   const guestAccess = isGuestOpen(target);
+  const allowed = await canAccessClass(channel, req.cookies || {});
+
+  // Compute server-authoritative role for THIS specific classroom so the frontend never guesses
+  // staff/presenter privileges from a global User.role.
+  let isStaff = false;
+  let isPresenter = false;
+  let classRole = null;
+  let hasExplicitGuestSession = false;
+  if (req.cookies?.[`room_session_${channel}`]) {
+    try {
+      const access = await require('../utils/checkStudentAccess').checkStudentAccess(channel, req.cookies || {});
+      if (access.session?.isGuest) hasExplicitGuestSession = true;
+    } catch { /* ignore */ }
+  }
+  if (!hasExplicitGuestSession && req.cookies?.[require('../utils/jwt').COOKIE_NAME]) {
+    try {
+      const { COOKIE_NAME, verifyToken } = require('../utils/jwt');
+      const { resolveClassRole } = require('../utils/rbac');
+      const payload = verifyToken(req.cookies[COOKIE_NAME]);
+      const user = await User.findById(payload.sub).select('role organizationId status');
+      if (user) {
+        const resolved = resolveClassRole(user, target);
+        isStaff = resolved.isStaff;
+        isPresenter = resolved.isPresenter;
+        classRole = resolved.classRole;
+      }
+    } catch { /* not logged in */ }
+  }
+
   res.json({
-    allowed: await canAccessClass(channel, req.cookies || {}),
+    allowed,
+    isStaff,
+    isPresenter,
+    classRole,
     loginAllowed: true,
     guestAccess,
     guestAllowed: guestAccess,

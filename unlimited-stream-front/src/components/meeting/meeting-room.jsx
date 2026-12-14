@@ -165,6 +165,8 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [endsAt, setEndsAt] = useState(null);
   const [ended, setEnded] = useState(false);
   const [sessionActive, setSessionActive] = useState(Boolean(isStaff));
+  const [classStartedAt, setClassStartedAt] = useState(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [kicked, setKicked] = useState(null); // null | { banned: boolean }
   const [forcedName, setForcedName] = useState("");
   const [pdfDoc, setPdfDoc] = useState(null);
@@ -203,6 +205,8 @@ function MeetingView({ channel, guest, access, title, organization, organization
     setFiles(state.files || []);
     setEndsAt(state.endsAt || null);
     if (typeof state.sessionActive === "boolean" && state.sessionActive) setSessionActive(true);
+    if (typeof state.classStartedAt === "number" && state.classStartedAt > 0) setClassStartedAt(state.classStartedAt);
+    if (typeof state.serverNow === "number" && state.serverNow > 0) setServerOffsetMs(state.serverNow - Date.now());
     setRec(state.recording ? { state: "recording", acc: 0, since: state.recordingSince ? Date.parse(state.recordingSince) : Date.now() } : { state: "idle", acc: 0, since: 0 });
     setPresenters(state.presenters || []);
     setBoardWriters(state.boardWriters || []);
@@ -236,7 +240,11 @@ function MeetingView({ channel, guest, access, title, organization, organization
         if (audioPub?.track) localRef.current.unpublishTrack(audioPub.track, true).catch(() => {});
       }
     }
-    else if (message.type === "session-active" && message.active) setSessionActive(true);
+    else if (message.type === "session-active" && message.active) {
+      setSessionActive(true);
+      if (typeof message.classStartedAt === "number" && message.classStartedAt > 0) setClassStartedAt(message.classStartedAt);
+      if (typeof message.serverNow === "number" && message.serverNow > 0) setServerOffsetMs(message.serverNow - Date.now());
+    }
     else if (message.type === "presenters") setPresenters(message.list || []);
     else if (message.type === "board-writers") setBoardWriters(message.list || []);
     else if (message.type === "reaction" && message.emoji) {
@@ -619,7 +627,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
 
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
-      <RoomHeader guest={effectiveGuest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
+      <RoomHeader guest={effectiveGuest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} classStartedAt={classStartedAt} serverOffsetMs={serverOffsetMs} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
         {audioBlocked && (
           <button
             type="button"

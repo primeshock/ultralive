@@ -37,9 +37,14 @@ async function withEndLock(channel, fn) {
   }
 }
 
-async function broadcastSessionActive(channel) {
+async function broadcastSessionActive(channel, classStartedAt) {
   try {
-    const payload = new TextEncoder().encode(JSON.stringify({ type: 'session-active', active: true }));
+    const payload = new TextEncoder().encode(JSON.stringify({
+      type: 'session-active',
+      active: true,
+      classStartedAt: classStartedAt || Date.now(),
+      serverNow: Date.now(),
+    }));
     await roomService().sendData(roomName(channel), payload, DataPacket_Kind.RELIABLE, {
       topic: 'class',
       destinationIdentities: [],
@@ -51,23 +56,23 @@ async function broadcastSessionActive(channel) {
 
 async function markSessionActive(channel) {
   const slug = String(channel || '').toLowerCase();
-  if (!slug) return false;
+  if (!slug) return null;
   const now = new Date();
   const updated = await Class.findOneAndUpdate(
     { slug },
     {
       $set: { sessionActive: true, emptySince: null },
-      $setOnInsert: {},
     },
     { new: true }
   ).catch(() => null);
-  if (!updated) return false;
+  if (!updated) return null;
   if (!updated.sessionOpenedAt) {
     updated.sessionOpenedAt = now;
     await updated.save().catch(() => {});
   }
-  await broadcastSessionActive(slug);
-  return true;
+  const startedAtMs = new Date(updated.sessionOpenedAt).getTime();
+  await broadcastSessionActive(slug, startedAtMs);
+  return startedAtMs;
 }
 
 async function clearEmptySince(channel) {

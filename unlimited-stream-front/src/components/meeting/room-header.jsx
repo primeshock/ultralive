@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clock, Lock, LogOut, Maximize2, Timer, UserRound, Video } from "lucide-react";
+import { Clock, Lock, LogOut, Maximize2, Minimize2, Timer, UserRound, Video } from "lucide-react";
 import { Quality } from "./panels";
 import { Tip } from "./tip";
 import { Pop, usePop } from "./rail";
@@ -11,15 +11,79 @@ const clock = (s) => `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) /
 
 function useSecondTick() {
   const [now, setNow] = useState(0);
-  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  useEffect(() => {
+    const t0 = setTimeout(() => setNow(Date.now()), 0);
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => { clearTimeout(t0); clearInterval(id); };
+  }, []);
   return now;
 }
 
-// Elapsed class time (own state, so the 300-row people list is not re-rendered every second).
-export function ClassClock() {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => { const id = setInterval(() => setSeconds((x) => x + 1), 1000); return () => clearInterval(id); }, []);
-  return <span className="flex items-center gap-1.5 rounded-full bg-[var(--s2)] px-3 py-1.5 text-xs tabular-nums" dir="ltr"><Clock className="size-3.5 text-[var(--accent-ink)]" />{clock(seconds)}</span>;
+// Server-authoritative elapsed class time (derived from classStartedAt + clock-skew offset,
+// so late joins, reconnects, page refreshes, and different timezones always show the exact same elapsed time).
+export function ClassClock({ classStartedAt = null, serverOffsetMs = 0 }) {
+  const now = useSecondTick();
+  const seconds = classStartedAt && now
+    ? Math.max(0, Math.floor((now + serverOffsetMs - classStartedAt) / 1000))
+    : 0;
+  return (
+    <span
+      className="flex items-center gap-1.5 rounded-full bg-[var(--s2)] px-3 py-1.5 text-xs tabular-nums"
+      dir="ltr"
+      title={classStartedAt ? "مدت زمان سپری‌شده از شروع کلاس" : "کلاس هنوز شروع نشده است"}
+    >
+      <Clock className="size-3.5 text-[var(--accent-ink)]" />
+      {clock(seconds)}
+    </span>
+  );
+}
+
+// Synchronized with actual browser fullscreen state (handles Escape key, F11, and external exits).
+function FullscreenButton() {
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+    };
+    sync();
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("webkitfullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("webkitfullscreenchange", sync);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else {
+        const el = document.documentElement;
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      }
+    } catch {
+      // Browser rejected fullscreen change; state stays synced to actual document.fullscreenElement.
+    }
+  };
+
+  const label = isFullscreen ? "خروج از تمام‌صفحه" : "تمام‌صفحه";
+  return (
+    <Tip label={label}>
+      <button
+        type="button"
+        onClick={toggleFullscreen}
+        className="hidden size-8 place-items-center rounded-lg bg-[var(--s2)] hover:bg-[var(--s3)] md:grid"
+        aria-label={label}
+        aria-pressed={isFullscreen}
+      >
+        {isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+      </button>
+    </Tip>
+  );
 }
 
 // Countdown to a scheduled class end (header pill for the host, floating banner for everyone else).
@@ -59,7 +123,7 @@ function GuestName({ guest }) {
 }
 
 /** The top bar shared by the desktop and the studio class rooms. Supports org logo + brand name (Adobe Connect style) and compact mobile layout. */
-export function RoomHeader({ title, organization, organizationLogo, endsAt, roomLocked = false, quality, qualityNode, onLeave, guest, children }) {
+export function RoomHeader({ title, organization, organizationLogo, endsAt, classStartedAt = null, serverOffsetMs = 0, roomLocked = false, quality, qualityNode, onLeave, guest, children }) {
   return (
     <header className="relative z-30 flex items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--s2)_88%,#0a7bc4_12%)] px-2.5 py-2 shadow-[0_10px_24px_-14px_rgb(0_0_0/.7)] sm:gap-3 sm:px-4">
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
@@ -79,11 +143,11 @@ export function RoomHeader({ title, organization, organizationLogo, endsAt, room
       </div>
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {endsAt && <EndCountdown endsAt={endsAt} />}
-        <span className="hidden xs:inline-flex sm:inline-flex"><ClassClock /></span>
+        <span className="hidden xs:inline-flex sm:inline-flex"><ClassClock classStartedAt={classStartedAt} serverOffsetMs={serverOffsetMs} /></span>
         {qualityNode || (quality && <span className="hidden items-center gap-1.5 rounded-full bg-[var(--s2)] px-2.5 py-1.5 sm:flex"><Quality value={quality} /></span>)}
         {guest && guest.canRename !== false && <GuestName guest={guest} />}
         {children}
-        <Tip label="تمام‌صفحه"><button onClick={() => document.documentElement.requestFullscreen?.()} className="hidden size-8 place-items-center rounded-lg bg-[var(--s2)] hover:bg-[var(--s3)] md:grid" aria-label="تمام‌صفحه"><Maximize2 className="size-4" /></button></Tip>
+        <FullscreenButton />
         <Tip label="خروج از کلاس"><button onClick={onLeave} aria-label="خروج از کلاس" className="grid size-8 place-items-center rounded-lg bg-[var(--s2)] text-[var(--ink)] transition hover:bg-rose-500/80 hover:text-white"><LogOut className="size-4" /></button></Tip>
       </div>
     </header>

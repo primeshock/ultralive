@@ -51,22 +51,9 @@ async function findScopedStreamTarget(req, value) {
 }
 
 function canManageStreamTarget(req, target) {
-  if (!target) return false;
-  if (isClassTarget(target)) {
-    if (isSuperOwner(req.user)) {
-      return String(target.organizationId || '') === String(req.organizationContext?._id || '') || (!req.organizationContext && !target.organizationId);
-    }
-    if (String(target.organizationId || '') !== String(req.user.organizationId || '')) return false;
-    if (['ORGANIZATION_OWNER', 'ADMIN_L1'].includes(req.user.role)) return true;
-    if (String(target.ownerId || '') === String(req.user._id)) return true;
-    const assigned = Array.isArray(target.adminIds) && target.adminIds.some((id) => String(id) === String(req.user._id));
-    if (req.user.role === 'ADMIN_L2') return assigned;
-    return false;
-  }
-  if (isSuperOwner(req.user)) {
-    return String(target.organizationId || '') === String(req.organizationContext?._id || '') || (!req.organizationContext && !target.organizationId);
-  }
-  return req.user.role === 'admin' && String(target.managedBy || '') === String(req.user._id);
+  if (!target || !req?.user) return false;
+  const { resolveClassRole } = require('./rbac');
+  return resolveClassRole(req.user, target, { orgContext: req.organizationContext || null }).isStaff;
 }
 
 module.exports = {

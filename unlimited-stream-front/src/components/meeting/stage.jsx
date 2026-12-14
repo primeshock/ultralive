@@ -15,14 +15,36 @@ function PanelFrame({ p, isMain, sideCount, canGroup, soloId, onToggleSolo, onTo
   const [fake, setFake] = useState(false);
   const Icon = ICONS[p.id] || FileText;
   useEffect(() => {
-    const on = () => setFs(document.fullscreenElement === ref.current);
+    const on = () => {
+      const activeEl = document.fullscreenElement || document.webkitFullscreenElement;
+      setFs(activeEl === ref.current);
+    };
+    on();
     document.addEventListener("fullscreenchange", on);
-    return () => document.removeEventListener("fullscreenchange", on);
+    document.addEventListener("webkitfullscreenchange", on);
+    return () => {
+      document.removeEventListener("fullscreenchange", on);
+      document.removeEventListener("webkitfullscreenchange", on);
+    };
   }, []);
+  useEffect(() => {
+    if (!fake) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setFake(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fake]);
   const full = fs || fake;
   const toggleFull = () => {
-    if (full) { if (fs) document.exitFullscreen?.(); setFake(false); return; }
+    if (full) {
+      if (fs) {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      }
+      setFake(false);
+      return;
+    }
     if (ref.current?.requestFullscreen) ref.current.requestFullscreen().catch(() => setFake(true));
+    else if (ref.current?.webkitRequestFullscreen) ref.current.webkitRequestFullscreen();
     else setFake(true);
   };
   return (

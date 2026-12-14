@@ -21,7 +21,8 @@ const path = require('path');
 
 const router = express.Router();
 const STAFF_ROLES = ['SUPER_OWNER', 'ORGANIZATION_OWNER', 'ADMIN_L1', 'ADMIN_L2'];
-const ADMIN_ROLES = ['ADMIN_L1', 'ADMIN_L2'];
+const ADMIN_ROLES = ['ADMIN_L1', 'ADMIN_L2', 'PRESENTER'];
+const ORG_ADMIN_ROLES = ['SUPER_OWNER', 'ORGANIZATION_OWNER', 'ADMIN_L1'];
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/i;
 const APPEARANCE_KEYS = ['preset', 'backgroundDarkness', 'glassOpacity', 'glassBlur', 'glowIntensity', 'backgroundUrl', 'accentColor', 'panelColor'];
 
@@ -44,7 +45,7 @@ function requireOrganization(req, res) {
 function canManageAdmin(req, admin) {
   if (!admin || String(admin.organizationId) !== String(organizationIdFor(req))) return false;
   if (req.user.role === 'ORGANIZATION_OWNER' || isSuperOwner(req.user)) return ADMIN_ROLES.includes(admin.role);
-  return req.user.role === 'ADMIN_L1' && admin.role === 'ADMIN_L2' && String(admin.parentAdminId) === String(req.user._id);
+  return req.user.role === 'ADMIN_L1' && ['ADMIN_L2', 'PRESENTER'].includes(admin.role);
 }
 
 function canManageStudents(req) {
@@ -96,7 +97,16 @@ async function loadClass(req, res) {
   const organizationId = requireOrganization(req, res);
   if (!organizationId || !mongoose.isValidObjectId(req.params.classId)) return null;
   const classDoc = await Class.findOne({ _id: req.params.classId, organizationId });
-  if (!classDoc) res.status(404).json({ error: 'کلاس پیدا نشد.' });
+  if (!classDoc) {
+    res.status(404).json({ error: 'کلاس پیدا نشد.' });
+    return null;
+  }
+  const { resolveClassRole } = require('../utils/rbac');
+  const resolved = resolveClassRole(req.user, classDoc, { orgContext: req.organizationContext || null });
+  if (!resolved.isStaff) {
+    res.status(403).json({ error: 'شما به مدیریت این کلاس دسترسی ندارید.' });
+    return null;
+  }
   return classDoc;
 }
 
@@ -120,6 +130,7 @@ router.get('/settings', async (req, res) => {
 });
 
 router.patch('/settings', async (req, res) => {
+  if (!ORG_ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'فقط مدیر کل سازمان می‌تواند تنظیمات سازمان را تغییر دهد.' });
   const organizationId = requireOrganization(req, res);
   if (!organizationId) return;
   const organization = await Organization.findById(organizationId);
@@ -132,6 +143,7 @@ router.patch('/settings', async (req, res) => {
 });
 
 router.post('/logo', logoUpload.single('logo'), async (req, res) => {
+  if (!ORG_ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'فقط مدیر کل سازمان می‌تواند لوگو را تغییر دهد.' });
   const organizationId = requireOrganization(req, res);
   if (!organizationId) return;
   if (!req.file || !isPng(req.file.buffer)) return res.status(400).json({ error: 'فایل PNG سازمان لازم است.' });
@@ -149,21 +161,31 @@ router.get('/admins', async (req, res) => {
   const organizationId = requireOrganization(req, res);
   if (!organizationId) return;
   const filter = { organizationId, role: { $in: ADMIN_ROLES } };
-  if (req.user.role === 'ADMIN_L1') filter.parentAdminId = req.user._id;
-  res.json((await User.find(filter).sort({ createdAt: -1 })).map(serializeAdmin));
+  if (req.user.role === 'ADMIN_L1') filter.role = { $in: ['ADMIN_L2', 'PRESENTER'] };
+  else if (req.user.role === 'ADMIN_L2') return res.json([]);
+  const users = await User.find(filter).sort({ createdAt: -1 });
+  const classes = await Class.find({ organizationId }).select('title slug adminIds presenterUserIds').lean();
+  res.json(users.map((u) => {
+    const uid = String(u._id);
+    const adminClasses = classes.filter((c) => (c.adminIds || []).some((id) => String(id) === uid)).map((c) => ({ id: c._id, title: c.title, slug: c.slug }));
+    const presenterClasses = classes.filter((c) => (c.presenterUserIds || []).some((id) => String(id) === uid)).map((c) => ({ id: c._id, title: c.title, slug: c.slug }));
+    return { ...serializeAdmin(u), adminClasses, presenterClasses };
+  }));
 });
 
 router.post('/admins', async (req, res) => {
   const organizationId = requireOrganization(req, res);
   if (!organizationId) return;
   const username = String(req.body?.username || '').trim().toLowerCase();
+  const displayName = String(req.body?.displayName || username).trim().slice(0, 80);
   const password = req.body?.password;
-  const role = req.body?.role === 'ADMIN_L2' ? 'ADMIN_L2' : 'ADMIN_L1';
+  const requestedRole = String(req.body?.role || 'ADMIN_L2');
+  const role = ['ADMIN_L1', 'ADMIN_L2', 'PRESENTER'].includes(requestedRole) ? requestedRole : 'ADMIN_L2';
   if (!USERNAME_RE.test(username) || typeof password !== 'string' || password.length < 8) return res.status(400).json({ error: 'یوزرنیم معتبر و رمز حداقل ۸ کاراکتر لازم است.' });
-  if (role === 'ADMIN_L1' && !['ORGANIZATION_OWNER', 'SUPER_OWNER'].includes(req.user.role)) return res.status(403).json({ error: 'فقط مالک سازمان می‌تواند مدیر سطح اول بسازد.' });
-  if (role === 'ADMIN_L2' && !['ORGANIZATION_OWNER', 'ADMIN_L1', 'SUPER_OWNER'].includes(req.user.role)) return res.status(403).json({ error: 'شما اجازه ساخت این سطح مدیر را ندارید.' });
+  if (role === 'ADMIN_L1' && !['ORGANIZATION_OWNER', 'SUPER_OWNER'].includes(req.user.role)) return res.status(403).json({ error: 'فقط مالک سازمان می‌تواند مدیر سیستمی سازمان بسازد.' });
+  if (['ADMIN_L2', 'PRESENTER'].includes(role) && !ORG_ADMIN_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'شما اجازه ساخت این سطح کاربری را ندارید.' });
   if (await User.findOne({ username })) return res.status(409).json({ error: 'این یوزرنیم قبلاً استفاده شده است.' });
-  const admin = await User.create({ username, passwordHash: await hashPassword(password), streamKey: generateStreamKey(), displayName: username, role, organizationId, parentAdminId: role === 'ADMIN_L2' && req.user.role === 'ADMIN_L1' ? req.user._id : null });
+  const admin = await User.create({ username, passwordHash: await hashPassword(password), streamKey: generateStreamKey(), displayName: displayName || username, role, organizationId, parentAdminId: ['ADMIN_L2', 'PRESENTER'].includes(role) && req.user.role === 'ADMIN_L1' ? req.user._id : null });
   res.status(201).json(serializeAdmin(admin));
 });
 
@@ -195,7 +217,13 @@ router.delete('/admins/:id', async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'مدیر پیدا نشد.' });
   const admin = await User.findById(req.params.id);
   if (!canManageAdmin(req, admin)) return res.status(404).json({ error: 'مدیر پیدا نشد.' });
-  await User.deleteOne({ _id: admin._id });
+  await Promise.all([
+    Class.updateMany(
+      { organizationId: admin.organizationId },
+      { $pull: { adminIds: admin._id, presenterUserIds: admin._id } }
+    ),
+    User.deleteOne({ _id: admin._id }),
+  ]);
   res.json({ ok: true });
 });
 
@@ -258,7 +286,14 @@ router.patch('/students/:id', async (req, res) => {
 router.delete('/students/:id', async (req, res) => {
   const student = await loadStudent(req, res);
   if (!student) return;
-  await Promise.all([ClassEnrollment.deleteMany({ studentId: student._id }), StudentGroup.updateMany({ organizationId: student.organizationId }, { $pull: { studentIds: student._id } }), Student.deleteOne({ _id: student._id }), student.userId?._id ? User.deleteOne({ _id: student.userId._id }) : Promise.resolve()]);
+  const userId = student.userId?._id || student.userId || null;
+  await Promise.all([
+    ClassEnrollment.deleteMany({ studentId: student._id }),
+    StudentGroup.updateMany({ organizationId: student.organizationId }, { $pull: { studentIds: student._id } }),
+    userId ? Class.updateMany({ organizationId: student.organizationId }, { $pull: { adminIds: userId, presenterUserIds: userId } }) : Promise.resolve(),
+    Student.deleteOne({ _id: student._id }),
+    userId ? User.deleteOne({ _id: userId }) : Promise.resolve(),
+  ]);
   res.json({ ok: true });
 });
 
@@ -307,6 +342,168 @@ router.post('/classes/:classId/groups', async (req, res) => {
     }
   }
   res.json({ ok: true, added });
+});
+
+// Helper: synchronize live LiveKit room state when a user's classroom role is updated or revoked mid-session
+async function syncLiveClassRoleChange(classDoc, userId, nextRole) {
+  try {
+    const { roomService, roomName } = require('../services/livekit');
+    const { TrackSource, DataPacket_Kind } = require('livekit-server-sdk');
+    const { stripDeviceSuffix } = require('../utils/multiDevice');
+    const room = roomName(classDoc.slug);
+    const participants = await roomService().listParticipants(room).catch(() => []);
+    const uid = String(userId);
+    for (const p of participants) {
+      const base = stripDeviceSuffix(p.identity);
+      const isTargetStaff = base === `staff:${uid}`;
+      const isTargetStudent = base === `student:user-${uid}`;
+      if (!isTargetStaff && !isTargetStudent) continue;
+
+      if (nextRole === 'removed') {
+        await roomService().removeParticipant(room, p.identity).catch(() => {});
+      } else if (nextRole === 'presenter' && isTargetStaff) {
+        // Downgraded from class_admin to presenter while connected: disconnect staff session so they reconnect with presenter token
+        await roomService().removeParticipant(room, p.identity).catch(() => {});
+      } else if (nextRole === 'presenter' && isTargetStudent) {
+        await roomService().updateParticipant(room, p.identity, undefined, {
+          canPublish: true,
+          canSubscribe: true,
+          canPublishData: true,
+          canUpdateMetadata: true,
+          canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO],
+        }).catch(() => {});
+      }
+    }
+    const payload = new TextEncoder().encode(JSON.stringify({ type: 'presenters', list: classDoc.settings?.presenters || [] }));
+    await roomService().sendData(room, payload, DataPacket_Kind.RELIABLE, { topic: 'class', destinationIdentities: [] }).catch(() => {});
+  } catch {
+    // Room may not be active; persisted Class record is authoritative on next join.
+  }
+}
+
+function syncPresenterSettings(classDoc) {
+  const dynamicPresenters = (classDoc.settings?.presenters || []).filter((id) => !String(id).startsWith('student:user-'));
+  const combined = new Set(dynamicPresenters);
+  for (const uid of classDoc.presenterUserIds || []) combined.add(`student:user-${uid}`);
+  classDoc.settings = { ...(classDoc.settings || {}), presenters: [...combined] };
+  classDoc.markModified('settings');
+}
+
+// Classroom-first personnel management (Step 2 of redesigned Admin UI)
+router.get('/classes/:classId/personnel', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  const adminIdSet = new Set((classDoc.adminIds || []).map(String));
+  const presenterIdSet = new Set((classDoc.presenterUserIds || []).map(String));
+  const q = String(req.query?.q || '').trim().toLowerCase();
+
+  const orgUsers = await User.find({
+    organizationId: classDoc.organizationId,
+    role: { $in: ['ADMIN_L2', 'PRESENTER', 'STUDENT', 'admin', 'teacher'] },
+    status: 'ACTIVE',
+  }).select('username displayName role status createdAt').sort({ displayName: 1, username: 1 }).lean();
+
+  const personnel = [];
+  const candidates = [];
+
+  for (const u of orgUsers) {
+    const uid = String(u._id);
+    const entry = {
+      userId: uid,
+      username: u.username,
+      displayName: u.displayName || u.username,
+      globalRole: u.role,
+      status: u.status,
+      classRole: adminIdSet.has(uid) ? 'class_admin' : presenterIdSet.has(uid) ? 'presenter' : null,
+    };
+    if (entry.classRole) {
+      personnel.push(entry);
+    } else if (!q || entry.username.toLowerCase().includes(q) || entry.displayName.toLowerCase().includes(q)) {
+      candidates.push(entry);
+    }
+  }
+
+  res.json({
+    classId: String(classDoc._id),
+    classTitle: classDoc.title,
+    classSlug: classDoc.slug,
+    personnel,
+    candidates,
+  });
+});
+
+router.post('/classes/:classId/personnel', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  if (!ORG_ADMIN_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: 'فقط مالک سازمان یا مدیر کل سازمان می‌تواند پرسنل کلاس را تعیین کند.' });
+  }
+  const { userId, role } = req.body || {};
+  if (!mongoose.isValidObjectId(userId) || !['class_admin', 'presenter'].includes(role)) {
+    return res.status(400).json({ error: 'کاربر یا نقش نامعتبر است.' });
+  }
+  const targetUser = await User.findOne({ _id: userId, organizationId: classDoc.organizationId, status: 'ACTIVE' }).select('_id role username displayName');
+  if (!targetUser) return res.status(404).json({ error: 'کاربر در این سازمان پیدا نشد.' });
+  if (['SUPER_OWNER', 'owner', 'ORGANIZATION_OWNER', 'ADMIN_L1'].includes(targetUser.role)) {
+    return res.status(400).json({ error: 'مدیران سیستمی سازمان به‌صورت خودکار به همه کلاس‌ها دسترسی دارند.' });
+  }
+
+  const uid = String(targetUser._id);
+  const nextAdmins = (classDoc.adminIds || []).map(String).filter((id) => id !== uid);
+  const nextPresenters = (classDoc.presenterUserIds || []).map(String).filter((id) => id !== uid);
+  if (role === 'class_admin') nextAdmins.push(uid);
+  else nextPresenters.push(uid);
+
+  classDoc.adminIds = [...new Set(nextAdmins)];
+  classDoc.presenterUserIds = [...new Set(nextPresenters)];
+  syncPresenterSettings(classDoc);
+  await classDoc.save();
+  await syncLiveClassRoleChange(classDoc, uid, role);
+  res.status(201).json({ ok: true, userId: uid, role });
+});
+
+router.patch('/classes/:classId/personnel/:userId', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  if (!ORG_ADMIN_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: 'فقط مالک سازمان یا مدیر کل سازمان می‌تواند نقش پرسنل کلاس را تغییر دهد.' });
+  }
+  const { userId } = req.params;
+  const { role } = req.body || {};
+  if (!mongoose.isValidObjectId(userId) || !['class_admin', 'presenter'].includes(role)) {
+    return res.status(400).json({ error: 'نقش نامعتبر است.' });
+  }
+  const targetUser = await User.findOne({ _id: userId, organizationId: classDoc.organizationId }).select('_id');
+  if (!targetUser) return res.status(404).json({ error: 'کاربر پیدا نشد.' });
+
+  const uid = String(targetUser._id);
+  const nextAdmins = (classDoc.adminIds || []).map(String).filter((id) => id !== uid);
+  const nextPresenters = (classDoc.presenterUserIds || []).map(String).filter((id) => id !== uid);
+  if (role === 'class_admin') nextAdmins.push(uid);
+  else nextPresenters.push(uid);
+
+  // Never mutate targetUser.role (global role stays untouched)
+  classDoc.adminIds = [...new Set(nextAdmins)];
+  classDoc.presenterUserIds = [...new Set(nextPresenters)];
+  syncPresenterSettings(classDoc);
+  await classDoc.save();
+  await syncLiveClassRoleChange(classDoc, uid, role);
+  res.json({ ok: true, userId: uid, role });
+});
+
+router.delete('/classes/:classId/personnel/:userId', async (req, res) => {
+  const classDoc = await loadClass(req, res);
+  if (!classDoc) return;
+  if (!ORG_ADMIN_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: 'فقط مالک سازمان یا مدیر کل سازمان می‌تواند پرسنل کلاس را حذف کند.' });
+  }
+  const uid = String(req.params.userId || '');
+  classDoc.adminIds = (classDoc.adminIds || []).map(String).filter((id) => id !== uid);
+  classDoc.presenterUserIds = (classDoc.presenterUserIds || []).map(String).filter((id) => id !== uid);
+  syncPresenterSettings(classDoc);
+  await classDoc.save();
+  await syncLiveClassRoleChange(classDoc, uid, 'removed');
+  res.json({ ok: true, userId: uid });
 });
 
 router.get('/classes/:classId/staff', async (req, res) => {

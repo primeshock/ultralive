@@ -108,10 +108,20 @@ function initChat(httpServer) {
         socket.data.displayName = student.name || socket.data.displayName;
         socket.data.participantType = 'student';
       } else if (socket.data.username) {
-        const sameOrganization = !target.organizationId || String(target.organizationId) === String(socket.data.organizationId || (await User.findById(socket.data.userId).select('organizationId'))?.organizationId || '');
-        const canStaff = socket.data.role === 'SUPER_OWNER' || socket.data.role === 'owner' || (sameOrganization && ['ORGANIZATION_OWNER', 'ADMIN_L1', 'ADMIN_L2'].includes(socket.data.role)) || (target.username === socket.data.username) || (socket.data.role === 'admin' && String(target.managedBy || '') === String(socket.data.userId));
-        if (!canStaff) { socket.emit('chat:error', { message: 'به چت این کلاس دسترسی ندارید.' }); return; }
-        socket.data.participantType = 'staff';
+        const { resolveClassRole } = require('../utils/rbac');
+        const userDoc = await User.findById(socket.data.userId).select('role organizationId status');
+        const resolved = resolveClassRole(userDoc, target);
+        if (!resolved.allowed) {
+          socket.emit('chat:error', { message: 'به چت این کلاس دسترسی ندارید.' });
+          return;
+        }
+        if (resolved.isStaff) {
+          socket.data.participantType = 'staff';
+        } else {
+          // Assigned presenter (or non-staff role): joins chat without staff moderation privileges
+          socket.data.studentId = `user-${userDoc._id}`;
+          socket.data.participantType = 'student';
+        }
       }
 
       // Establish identity for THIS channel. A real logged-in account (from

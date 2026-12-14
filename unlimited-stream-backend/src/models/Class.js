@@ -48,5 +48,7 @@ classSchema.virtual('username').get(function getUsername() {
 
 classSchema.index({ ownerId: 1, createdAt: -1 });
 classSchema.index({ organizationId: 1, createdAt: -1 });
+classSchema.index({ organizationId: 1, adminIds: 1 });
+classSchema.index({ organizationId: 1, presenterUserIds: 1 });
 
 module.exports = mongoose.model('Class', classSchema);
