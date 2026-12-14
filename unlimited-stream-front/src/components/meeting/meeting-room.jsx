@@ -164,6 +164,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [request, setRequest] = useState(null);
   const [endsAt, setEndsAt] = useState(null);
   const [ended, setEnded] = useState(false);
+  const [sessionActive, setSessionActive] = useState(Boolean(isStaff));
   const [kicked, setKicked] = useState(null); // null | { banned: boolean }
   const [forcedName, setForcedName] = useState("");
   const [pdfDoc, setPdfDoc] = useState(null);
@@ -201,6 +202,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
     setBoardMax((m) => Math.max(m, state.settings.stage?.boardPage || 1));
     setFiles(state.files || []);
     setEndsAt(state.endsAt || null);
+    if (typeof state.sessionActive === "boolean" && state.sessionActive) setSessionActive(true);
     setRec(state.recording ? { state: "recording", acc: 0, since: state.recordingSince ? Date.parse(state.recordingSince) : Date.now() } : { state: "idle", acc: 0, since: 0 });
     setPresenters(state.presenters || []);
     setBoardWriters(state.boardWriters || []);
@@ -229,7 +231,12 @@ function MeetingView({ channel, guest, access, title, organization, organization
       else if (src === "camera") localRef.current?.setCameraEnabled(false).catch(() => {});
       else if (src === "microphone") localRef.current?.setMicrophoneEnabled(false).catch(() => {});
       else if (src === "screen_share") localRef.current?.setScreenShareEnabled(false).catch(() => {});
+      if (src === "screen_share") {
+        const audioPub = localRef.current?.getTrackPublication("screen_share_audio");
+        if (audioPub?.track) localRef.current.unpublishTrack(audioPub.track, true).catch(() => {});
+      }
     }
+    else if (message.type === "session-active" && message.active) setSessionActive(true);
     else if (message.type === "presenters") setPresenters(message.list || []);
     else if (message.type === "board-writers") setBoardWriters(message.list || []);
     else if (message.type === "reaction" && message.emoji) {
@@ -249,7 +256,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
     }
   }, [store, onModeChange, isStaff, refresh]);
 
-  const { room, state, error } = session;
+  const { room, state, error, audioBlocked, unlockAudio } = session;
   useEffect(() => { bus.add(onData); return () => bus.delete(onData); }, [bus, onData]);
   useEffect(() => { roomRef.current = room; });
   useEffect(() => {
@@ -421,9 +428,51 @@ function MeetingView({ channel, guest, access, title, organization, organization
         else if (kind === "mic") await acquire(() => local.setMicrophoneEnabled(true, getAudioPrefs()));
         else await acquire(() => local.setCameraEnabled(true));
       } else {
-        await local.setScreenShareEnabled(!screenOn,
-          { audio: true, contentHint: "detail", resolution: { width: 1920, height: 1080, frameRate: 15 }, selfBrowserSurface: "exclude", surfaceSwitching: "include" },
-          { degradationPreference: "maintain-resolution", screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }, simulcast: false });
+        if (screenOn) {
+          // Stop both screen video and screen audio tracks cleanly without affecting microphone
+          const screenPub = local.getTrackPublication("screen_share");
+          const screenAudioPub = local.getTrackPublication("screen_share_audio");
+          if (screenAudioPub?.track) await local.unpublishTrack(screenAudioPub.track, true).catch(() => {});
+          if (screenPub?.track) await local.unpublishTrack(screenPub.track, true).catch(() => {});
+          await local.setScreenShareEnabled(false).catch(() => {});
+        } else {
+          const publishOpts = {
+            degradationPreference: "maintain-resolution",
+            screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 },
+            simulcast: false,
+            audioPreset: { maxBitrate: 64_000 },
+          };
+          const baseCapture = {
+            contentHint: "detail",
+            resolution: { width: 1920, height: 1080, frameRate: 15 },
+            selfBrowserSurface: "exclude",
+            surfaceSwitching: "include",
+          };
+          let audioSupported = true;
+          try {
+            await local.setScreenShareEnabled(
+              true,
+              {
+                ...baseCapture,
+                audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+                systemAudio: "include",
+                suppressLocalAudioPlayback: true,
+              },
+              publishOpts
+            );
+          } catch (screenErr) {
+            // If browser rejects audio constraints (Firefox/Safari/OS limitation), fall back to video-only
+            if (["NotAllowedError", "AbortError"].includes(screenErr?.name)) throw screenErr;
+            audioSupported = false;
+            await local.setScreenShareEnabled(true, { ...baseCapture, audio: false }, publishOpts);
+          }
+          const hasScreenAudio = Boolean(local.getTrackPublication("screen_share_audio")?.track);
+          if (!audioSupported) {
+            flash("مرورگر شما اشتراک صدای سیستم را پشتیبانی نمی‌کند؛ فقط تصویر صفحه به اشتراک گذاشته شد.", 5000);
+          } else if (!hasScreenAudio) {
+            flash("صفحه بدون صدا به اشتراک گذاشته شد (برای انتقال صدا، تیک Share audio را در پنجرهٔ مرورگر فعال کنید).", 5000);
+          }
+        }
       }
     } catch (err) {
       const busy = ["NotReadableError", "TrackStartError"].includes(err?.name);
@@ -477,6 +526,16 @@ function MeetingView({ channel, guest, access, title, organization, organization
     return () => { alive = false; clearInterval(id); };
   }, [room, monitorOpen]);
 
+  const hasStaffInRoom = participants.some((p) => p.identity.startsWith("staff:"));
+  useEffect(() => {
+    if (!room || sessionActive) return undefined;
+    const onJoin = (p) => {
+      if (p?.identity?.startsWith("staff:")) setSessionActive(true);
+    };
+    room.on("participantConnected", onJoin);
+    return () => { room.off("participantConnected", onJoin); };
+  }, [room, sessionActive]);
+
   if (state === "failed") {
     return <div className="grid h-full place-items-center p-8 text-center text-white"><div><WifiOff className="mx-auto mb-3 size-8 text-rose-300" /><p className="font-medium">اتصال به کلاس برقرار نشد</p><p className="mt-1 text-sm text-[var(--ink-3)]">{error}</p><div className="mt-4 flex flex-wrap items-center justify-center gap-3"><button onClick={() => window.location.reload()} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm">تلاش دوباره</button>{isStaff && <ModeSwitch channel={channel} mode={mode} studioAllowed={studioAllowed} onChange={onModeChange} />}</div></div></div>;
   }
@@ -508,8 +567,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
     return <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center text-center text-white"><div><PhoneOff className="mx-auto mb-4 size-10 text-[var(--accent-ink)]" /><h2 className="text-lg font-semibold">کلاس به پایان رسید</h2><p className="mt-1 text-sm text-[var(--ink-2)]">از حضور شما سپاسگزاریم.</p><button onClick={onLeave} className="mt-5 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium">خروج</button></div></div>;
   }
 
-  const hasStaffInRoom = participants.some((p) => p.identity.startsWith("staff:"));
-  if (!isStaff && state === "connected" && !hasStaffInRoom) {
+  if (!isStaff && state === "connected" && !sessionActive && !hasStaffInRoom) {
     return (
       <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell grid h-dvh place-items-center px-4 text-center text-white">
         <div className="room-float w-full max-w-md space-y-4 rounded-2xl p-6">
@@ -562,6 +620,16 @@ function MeetingView({ channel, guest, access, title, organization, organization
   return (
     <div dir="rtl" data-appearance={appearance || "aurora"} style={appearanceStyle} className="spatial-shell relative flex h-dvh w-full max-w-full flex-col overflow-hidden text-white">
       <RoomHeader guest={effectiveGuest} title={title} organization={organization} organizationLogo={organizationLogo ? (organizationLogo.startsWith("http") ? organizationLogo : `${API_URL}${organizationLogo}`) : ""} endsAt={endsAt} roomLocked={Boolean(settings.roomLocked)} qualityNode={qualityNode} onLeave={() => { room?.disconnect(); onLeave?.(); }}>
+        {audioBlocked && (
+          <button
+            type="button"
+            onClick={unlockAudio}
+            className="flex items-center gap-1.5 rounded-lg bg-amber-400/90 px-2.5 py-1.5 text-xs font-semibold text-slate-950 shadow transition hover:bg-amber-300"
+          >
+            <VolumeX className="size-3.5" />
+            فعال‌سازی صدای کلاس
+          </button>
+        )}
         <Tip label="عیب‌یابی صدا، تصویر و نویزکنسلینگ">
           <button type="button" onClick={() => setDeviceTestOpen(true)} aria-label="عیب‌یابی صدا و تصویر" className="glass-btn grid size-8 place-items-center rounded-lg text-white transition">
             <AudioWaveform className="size-4" />

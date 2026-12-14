@@ -23,10 +23,31 @@ function normalizeDigits(value) {
     .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
 }
 
+function isSecureRequest(req) {
+  if (req?.secure) return true;
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return require('../config/env').cookieSecure;
+}
+
+function sessionCookieOpts(req, maxAge) {
+  const opts = { httpOnly: true, sameSite: 'lax', secure: isSecureRequest(req) };
+  if (maxAge !== undefined) opts.maxAge = maxAge;
+  return opts;
+}
+
 function isGuestOpen(target) {
   if (!target) return false;
   if (isClassTarget(target)) {
-    return Boolean(target.guestAccess || target.accessMode === 'public' || (target.accessModes || []).includes('guest') || (target.accessModes || []).includes('public'));
+    const modes = Array.isArray(target.accessModes) ? target.accessModes : [];
+    return Boolean(
+      target.guestAccess ||
+      target.accessMode === 'public' ||
+      target.visibility === 'public' ||
+      modes.includes('guest') ||
+      modes.includes('public')
+    );
   }
   return target.accessMode === 'public';
 }
@@ -52,13 +73,21 @@ router.get('/join', async (req, res) => {
 
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
   const deviceCookie = req.cookies?.[`device_${channel}`];
-  const existing = await RoomSession.findOne({ channel, externalUserId: payload.userId });
+  const SiteSettings = require('../models/SiteSettings');
+  const { buildDeviceIdentity } = require('../utils/multiDevice');
+  const siteSettings = await SiteSettings.get().catch(() => ({ allowMultipleDevices: false }));
+  const allowMultipleDevices = Boolean(siteSettings?.allowMultipleDevices);
+  const activeDeviceId = deviceCookie || crypto.randomUUID();
+  const effectiveExternalUserId = allowMultipleDevices
+    ? buildDeviceIdentity(payload.userId, activeDeviceId, true)
+    : payload.userId;
+  const existing = await RoomSession.findOne({ channel, externalUserId: effectiveExternalUserId });
 
   if (existing) {
     const stillValid = existing.expiresAt > new Date();
     const sameDevice = deviceCookie && deviceCookie === existing.deviceId;
 
-    if (stillValid && !sameDevice) {
+    if (!allowMultipleDevices && stillValid && !sameDevice) {
       return res.status(409).send('این حساب هم‌اکنون از یک دستگاه دیگر در این کلاس فعال است.');
     }
     if (stillValid && sameDevice) {
@@ -66,24 +95,24 @@ router.get('/join', async (req, res) => {
       if (ip) existing.ip = ip;
       if (userAgent) existing.userAgent = userAgent;
       await existing.save();
-      return issueCookiesAndRedirect(res, channel, existing);
+      return issueCookiesAndRedirect(req, res, channel, existing);
     }
     await existing.deleteOne();
   }
 
   const session = await RoomSession.create({
     channel,
-    externalUserId: payload.userId,
+    externalUserId: effectiveExternalUserId,
     displayName: payload.displayName || '',
     isGuest: false,
     ip,
     userAgent,
     sessionId: crypto.randomUUID(),
-    deviceId: deviceCookie || crypto.randomUUID(),
+    deviceId: activeDeviceId,
     expiresAt: new Date(Date.now() + SESSION_TTL_MS),
   });
 
-  issueCookiesAndRedirect(res, channel, session);
+  issueCookiesAndRedirect(req, res, channel, session);
   AttendanceLog.create({
     channel,
     externalUserId: payload.userId,
@@ -138,6 +167,7 @@ async function resolveGuestInfo(req, channel) {
 }
 
 router.get('/public-guest/:channel', async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const channel = String(req.params.channel || '').toLowerCase();
   const info = await resolveGuestInfo(req, channel);
   res.json({ guest: info.guest, name: info.name, allowGuestRename: info.allowGuestRename });
@@ -169,6 +199,7 @@ router.post('/public-guest/:channel', handleGuestRename);
 router.patch('/guest-name/:channel', handleGuestRename);
 
 router.get('/access/:channel', async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const { canAccessClass } = require('../utils/classAccess');
   const channel = String(req.params.channel || '').toLowerCase();
   const target = await findStreamTarget(channel);
@@ -261,7 +292,7 @@ router.post('/guest/:channel', async (req, res) => {
     userAgent,
   }).catch(() => {});
 
-  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure, maxAge: SESSION_TTL_MS };
+  const cookieOpts = sessionCookieOpts(req, SESSION_TTL_MS);
   res.cookie(`device_${channel}`, deviceId, cookieOpts);
   res.cookie(`room_session_${channel}`, signRoomSession({ channel, externalUserId, sessionId: session.sessionId, deviceId }), cookieOpts);
   res.json({ ok: true, channel, displayName });
@@ -279,13 +310,13 @@ router.post('/leave/:channel', async (req, res) => {
       }
     } catch { /* ignore invalid cookie */ }
   }
-  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure };
+  const cookieOpts = sessionCookieOpts(req);
   res.clearCookie(`room_session_${channel}`, cookieOpts);
   res.clearCookie(`public_guest_${channel}`, cookieOpts);
   res.json({ ok: true });
 });
 
-function issueCookiesAndRedirect(res, channel, session) {
+function issueCookiesAndRedirect(req, res, channel, session) {
   const token = signRoomSession({
     channel,
     externalUserId: session.externalUserId,
@@ -293,7 +324,7 @@ function issueCookiesAndRedirect(res, channel, session) {
     deviceId: session.deviceId,
   });
 
-  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: require('../config/env').cookieSecure, maxAge: SESSION_TTL_MS };
+  const cookieOpts = sessionCookieOpts(req, SESSION_TTL_MS);
   res.cookie(`device_${channel}`, session.deviceId, cookieOpts);
   res.cookie(`room_session_${channel}`, token, cookieOpts);
   res.redirect(`/channel/${channel}?joined=1`);

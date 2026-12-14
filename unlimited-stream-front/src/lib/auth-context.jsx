@@ -14,8 +14,10 @@ export function AuthProvider({ children }) {
     let cancelled = false;
 
     async function load() {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
-        const result = await api.me();
+        const result = await api.me({ signal: controller.signal });
         if (!cancelled) {
           setUser(result.user);
           setActiveOrganization(result.activeOrganization || null);
@@ -23,6 +25,7 @@ export function AuthProvider({ children }) {
       } catch {
         if (!cancelled) setUser(null);
       } finally {
+        clearTimeout(timeout);
         if (!cancelled) setLoading(false);
       }
     }

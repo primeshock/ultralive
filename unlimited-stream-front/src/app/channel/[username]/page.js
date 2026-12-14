@@ -31,6 +31,9 @@ export default function ChannelPage({ params }) {
   const [guestNameInput, setGuestNameInput] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [accessError, setAccessError] = useState("");
+  const [accessLoadError, setAccessLoadError] = useState("");
+  const [channelLoadError, setChannelLoadError] = useState("");
+  const [retrySeq, setRetrySeq] = useState(0);
   const [accessBusy, setAccessBusy] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [playback, setPlayback] = useState({ enabled: false, mode: "auto" });
@@ -47,8 +50,14 @@ export default function ChannelPage({ params }) {
   const canEnterRoom = accessAllowed === true && enteredClass;
 
   useEffect(() => {
-    api.sessionAccess(username)
-      .then((result) => {
+    let cancelled = false;
+    setAccessLoadError("");
+
+    const fetchAccess = async (attempt = 0) => {
+      try {
+        const result = await api.sessionAccess(username);
+        if (cancelled) return;
+        setAccessLoadError("");
         setAccessOptions(result);
         setAccessAllowed(result.allowed);
         const alreadyEntered =
@@ -61,10 +70,34 @@ export default function ChannelPage({ params }) {
             window.sessionStorage.setItem(`ul_class_entered_${username}`, "1");
           }
         }
-      })
-      // a network blip must never kick someone out of a running class
-      .catch((err) => setAccessAllowed((current) => (current === true && ![401, 403, 404].includes(err.status) ? true : false)));
-  }, [username, user, previewOnly, joinedByLink]);
+      } catch (err) {
+        if (cancelled) return;
+        if (err?.status === 404) {
+          setNotFound(true);
+          return;
+        }
+        if (err?.status === 403) {
+          setAccessLoadError(err.message || "دسترسی به این کلاس امکان‌پذیر نیست.");
+          return;
+        }
+        // Retry transient network errors once before surfacing a retry UI
+        if (attempt < 1) {
+          setTimeout(() => { if (!cancelled) fetchAccess(attempt + 1); }, 800);
+          return;
+        }
+        // A network blip must never kick someone out of a running class, and on initial load
+        // must NEVER silently fall back to members-only (guestAllowed: false).
+        setAccessAllowed((current) => {
+          if (current === true) return true;
+          setAccessLoadError(err?.message || "ارتباط با سرور برقرار نشد. لطفاً دوباره تلاش کنید.");
+          return current;
+        });
+      }
+    };
+
+    fetchAccess(0);
+    return () => { cancelled = true; };
+  }, [username, user, previewOnly, joinedByLink, retrySeq]);
 
   useEffect(() => {
     if (!canEnterRoom) return;
@@ -86,15 +119,18 @@ export default function ChannelPage({ params }) {
   }, [canEnterRoom]);
 
   useEffect(() => {
-    if (authLoading || !canEnterRoom) return;
+    if (!canEnterRoom) return;
     let cancelled = false;
     let timer;
     let pollMs = 3000;
+    let consecutiveErrors = 0;
 
     async function load() {
       try {
         const { channel } = await api.channel(username);
         if (!cancelled) {
+          consecutiveErrors = 0;
+          setChannelLoadError("");
           setChannel(channel);
           setChatMode(channel.chatMode || "public");
           setAppearance(channel.appearance || null);
@@ -102,8 +138,20 @@ export default function ChannelPage({ params }) {
           pollMs = channel.mode === "desktop" ? 20000 : 3000;
         }
       } catch (err) {
+        if (cancelled) return;
         // only a real 404 means the class is gone; timeouts / 5xx / offline keep the room alive
-        if (!cancelled && err.status === 404) setNotFound(true);
+        if (err.status === 404) {
+          setNotFound(true);
+          return;
+        }
+        consecutiveErrors += 1;
+        // If we still haven't loaded the initial channel after 2 attempts, surface a retry state instead of spinning forever
+        setChannel((current) => {
+          if (!current && consecutiveErrors >= 2) {
+            setChannelLoadError(err?.message || "بارگذاری اطلاعات کلاس با خطا مواجه شد.");
+          }
+          return current;
+        });
       }
     }
 
@@ -116,7 +164,7 @@ export default function ChannelPage({ params }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [authLoading, username, canEnterRoom]);
+  }, [username, canEnterRoom, retrySeq]);
 
   useEffect(() => {
     if (!canEnterRoom || !guestInfo?.guest) return undefined;
@@ -196,6 +244,31 @@ export default function ChannelPage({ params }) {
     await refreshAccess().catch(() => {});
   }
 
+  if (notFound) {
+    return (
+      <div dir="rtl" className="spatial-shell fixed inset-0 z-50 flex items-center justify-center px-4 text-white">
+        <div className="glass-float w-full max-w-md rounded-2xl p-6 text-center">
+          <p className="text-base font-semibold">این کلاس وجود ندارد.</p>
+          <p className="mt-2 text-xs text-slate-300">لطفاً لینک کلاس را بررسی کنید.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (accessLoadError && accessAllowed !== true) {
+    return (
+      <div dir="rtl" className="spatial-shell fixed inset-0 z-50 flex items-center justify-center px-4 text-white">
+        <div className="glass-float w-full max-w-md space-y-4 rounded-2xl p-6 text-center">
+          <p className="text-base font-semibold">خطا در اتصال به کلاس</p>
+          <p className="text-sm text-rose-200">{accessLoadError}</p>
+          <Button type="button" onClick={() => setRetrySeq((n) => n + 1)} className="w-full rounded-lg bg-cyan-300 text-slate-950 hover:bg-cyan-200">
+            تلاش مجدد
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   if (accessAllowed !== null && (!accessAllowed || !enteredClass)) return (
     <div dir="rtl" className="spatial-shell fixed inset-0 z-50 flex items-center justify-center overflow-y-auto px-4 py-10" data-appearance={appearance?.preset || "aurora"} style={{ "--background-darkness": `${(appearance?.backgroundDarkness ?? 52) / 100}`, "--glass-blur": `${appearance?.glassBlur ?? 22}px`, "--glass-opacity": `${(appearance?.glassOpacity ?? 62) / 100}`, "--glow-alpha": `${(appearance?.glowIntensity ?? 55) / 260}` }}>
       <div className="relative w-full max-w-2xl">
@@ -258,10 +331,26 @@ export default function ChannelPage({ params }) {
     );
   }
 
-  if (authLoading || accessAllowed === null || !channel || guestInfo === null) {
+  if (channelLoadError && !channel) {
     return (
-      <div className="flex-1 flex items-center justify-center">
-        در حال بارگذاری...
+      <div dir="rtl" className="spatial-shell fixed inset-0 z-50 flex items-center justify-center px-4 text-white">
+        <div className="glass-float w-full max-w-md space-y-4 rounded-2xl p-6 text-center">
+          <p className="text-base font-semibold">بارگذاری کلاس با مشکل مواجه شد</p>
+          <p className="text-sm text-rose-200">{channelLoadError}</p>
+          <div className="flex gap-2">
+            <Button type="button" onClick={() => { setChannelLoadError(""); setRetrySeq((n) => n + 1); }} className="flex-1 rounded-lg bg-cyan-300 text-slate-950 hover:bg-cyan-200">تلاش مجدد</Button>
+            <Button type="button" variant="outline" onClick={handleLeaveClass} className="flex-1 rounded-lg border-white/20 text-white hover:bg-white/10">بازگشت به ورود</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (accessAllowed === null || !channel || guestInfo === null) {
+    return (
+      <div dir="rtl" className="spatial-shell fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 text-white">
+        <div className="size-8 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-300" />
+        <p className="text-sm text-slate-300">در حال بارگذاری کلاس...</p>
       </div>
     );
   }

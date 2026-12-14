@@ -12,6 +12,7 @@ async function apiFetch(path, options = {}) {
   try {
     const res = await fetch(`${API_URL}${path}`, {
       credentials: "include",
+      cache: "no-store",
       headers: { "Content-Type": "application/json", ...options.headers },
       ...options,
       signal: options.signal || controller.signal,
@@ -57,7 +58,7 @@ export const api = {
   login: (username, password) =>
     apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => apiFetch("/api/auth/logout", { method: "POST" }),
-  me: () => apiFetch("/api/auth/me"),
+  me: (options) => apiFetch("/api/auth/me", options),
   updateProfile: (payload) =>
     apiFetch("/api/user/profile", { method: "PATCH", body: JSON.stringify(payload) }),
   regenerateKey: () => apiFetch("/api/user/regenerate-key", { method: "POST" }),

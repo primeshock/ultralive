@@ -33,6 +33,15 @@ export function createBoardStore() {
       loaded.add(key);
       bump();
     },
+    update(key, stroke) {
+      if (!stroke?.id) return;
+      dropLive(key, stroke.id);
+      const list = data.get(key) || [];
+      const exists = list.some((s) => s.id === stroke.id);
+      data.set(key, exists ? list.map((s) => (s.id === stroke.id ? stroke : s)) : [...list, stroke]);
+      loaded.add(key);
+      bump();
+    },
     setLive(key, stroke) {
       if (!stroke?.id) return;
       let bucket = live.get(key);
@@ -46,6 +55,7 @@ export function createBoardStore() {
       if (message.type === "wb-live") this.setLive(message.key, message.stroke);
       else if (message.type === "wb-live-end") { dropLive(message.key, message.id); bump(); }
       else if (message.type === "wb-add") this.add(message.key, message.stroke);
+      else if (message.type === "wb-update") this.update(message.key, message.stroke);
       else if (message.type === "wb-del") this.remove(message.key, message.ids || []);
       else if (message.type === "wb-clear") this.clear(message.key);
     },

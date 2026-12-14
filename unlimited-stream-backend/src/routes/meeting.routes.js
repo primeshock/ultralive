@@ -23,6 +23,7 @@ const { getParticipantMeta, setParticipantMeta } = require('../utils/participant
 const { cleanName } = require('../utils/publicGuest');
 const { findStreamTarget, canManageStreamTarget, isClassTarget } = require('../utils/streamTarget');
 const { roomService, roomName } = require('../services/livekit');
+const { markSessionActive, withEndLock, startLifecycleWatchdog } = require('../services/classLifecycle');
 const { corsOrigin, livekitUrl, livekitApiKey, livekitApiSecret, recordingsDir } = require('../config/env');
 
 const router = express.Router();
@@ -67,15 +68,35 @@ async function loadTarget(req, res, next) {
     } catch { /* not a staff login */ }
   }
   req.identity = await resolveIdentity(req);
-  req.isPresenter = Boolean(req.identity && (target.settings?.presenters || []).includes(req.identity));
+  const { stripDeviceSuffix } = require('../utils/multiDevice');
+  const baseId = req.identity ? stripDeviceSuffix(req.identity) : null;
+  const presenters = target.settings?.presenters || [];
+  req.isPresenter = Boolean(req.identity && (presenters.includes(req.identity) || (baseId && presenters.includes(baseId))));
   next();
 }
 
 // Must match the identities issued in routes/livekit.routes.js (token endpoint).
 async function resolveIdentity(req) {
-  if (req.isStaff && req.user) return `staff:${req.user._id}`;
-  try { const access = await checkStudentAccess(req.channel, req.cookies || {}); return `student:${access.externalUserId}`; } catch { /* not a room-session student */ }
-  if (req.user) return `student:user-${req.user._id}`;
+  const SiteSettings = require('../models/SiteSettings');
+  const { buildDeviceIdentity } = require('../utils/multiDevice');
+  const settings = await SiteSettings.get().catch(() => ({ allowMultipleDevices: false }));
+  const multi = Boolean(settings?.allowMultipleDevices);
+  const deviceCookie = req.cookies?.[`device_${req.channel}`];
+  if (req.isStaff && req.user) {
+    const sub = multi && deviceCookie ? buildDeviceIdentity(req.user._id.toString(), deviceCookie, true) : req.user._id.toString();
+    return `staff:${sub}`;
+  }
+  try {
+    const access = await checkStudentAccess(req.channel, req.cookies || {});
+    const who = !access.session?.isGuest && multi && deviceCookie
+      ? buildDeviceIdentity(access.externalUserId, deviceCookie, true)
+      : access.externalUserId;
+    return `student:${who}`;
+  } catch { /* not a room-session student */ }
+  if (req.user) {
+    const who = multi && deviceCookie ? buildDeviceIdentity(`user-${req.user._id}`, deviceCookie, true) : `user-${req.user._id}`;
+    return `student:${who}`;
+  }
   const guest = require('../utils/publicGuest').readGuest(req.cookies, req.channel);
   return guest ? `student:public:${guest.id}` : null;
 }
@@ -116,6 +137,10 @@ function meetingSettings(target) {
 // ---- state & settings ----------------------------------------------------
 router.get('/:channel/state', loadTarget, requireViewer, async (req, res) => {
   const manager = req.isStaff || req.isPresenter;
+  if (req.isStaff && isClassTarget(req.target) && !req.target.sessionActive) {
+    await markSessionActive(req.channel).catch(() => {});
+    req.target.sessionActive = true;
+  }
   const [files, activeRecording, planInfo] = await Promise.all([
     isClassTarget(req.target) ? ClassFile.find({ classSlug: req.channel, ...(manager ? {} : { studentVisible: true }) }).sort({ createdAt: -1 }).limit(200) : [],
     req.isStaff ? Recording.findOne({ classSlug: req.channel, status: 'recording' }).select('startedAt') : null,
@@ -129,6 +154,7 @@ router.get('/:channel/state', loadTarget, requireViewer, async (req, res) => {
     studioAllowed,
     maxConcurrentWebcams: planInfo.plan.maxConcurrentWebcams,
     allowRecording: Boolean(planInfo.plan.allowRecording),
+    sessionActive: Boolean(req.target.sessionActive),
     isStaff: req.isStaff,
     presenters: req.target.settings?.presenters || [],
     boardWriters: req.target.settings?.boardWriters || [],
@@ -239,35 +265,43 @@ router.put('/:channel/board', loadTarget, requireViewer, requireClass, async (re
 // ---- ending the class (immediately or after a countdown) ----
 const endTimers = new Map();
 async function finishClass(channel, target) {
-  endTimers.delete(channel);
-  await broadcast(channel, { type: 'ended' });
-  await roomService().deleteRoom(roomName(channel)).catch(() => {});
-  try {
-    // Full session reset: clear chat, whiteboard/PDF strokes, active polls, stage, and transient grants
-    await clearChat(channel).catch(() => {});
-    await ClassBoard.deleteMany({ channel }).catch(() => {});
-    await Poll.updateMany({ channel, status: 'open' }, { status: 'closed', endedAt: new Date() }).catch(() => {});
-    const classDoc = await Class.findOne({ slug: channel });
-    if (classDoc) {
-      await LiveSession.updateMany({ classId: classDoc._id, status: 'live' }, { status: 'ended', endedAt: new Date() });
-      const permanentPresenters = (classDoc.presenterUserIds || []).map((id) => `student:user-${id}`);
-      classDoc.settings = {
-        ...(classDoc.settings || {}),
-        stage: { content: null, boardOpen: false, page: 1, boardPage: 1 },
-        boardWriters: [],
-        presenters: permanentPresenters,
-        allowAllMicrophones: false,
-        roomLocked: false,
-      };
-      classDoc.markModified('settings');
-      classDoc.isLive = false;
-      await classDoc.save();
-    } else if (target?.isLive) {
-      target.isLive = false;
-      await target.save();
-    }
-  } catch (err) { console.warn('[meeting] end bookkeeping failed:', err.message); }
+  return withEndLock(channel, async () => {
+    clearTimeout(endTimers.get(channel)?.timer);
+    endTimers.delete(channel);
+    await broadcast(channel, { type: 'ended' });
+    await roomService().deleteRoom(roomName(channel)).catch(() => {});
+    try {
+      // Full session reset: clear chat, whiteboard/PDF strokes, active polls, stage, and transient grants
+      await clearChat(channel).catch(() => {});
+      await ClassBoard.deleteMany({ classSlug: channel }).catch(() => {});
+      await Poll.updateMany({ channel, status: 'open' }, { status: 'closed', endedAt: new Date() }).catch(() => {});
+      const classDoc = await Class.findOne({ slug: channel });
+      if (classDoc) {
+        await LiveSession.updateMany({ classId: classDoc._id, status: 'live' }, { status: 'ended', endedAt: new Date() });
+        const permanentPresenters = (classDoc.presenterUserIds || []).map((id) => `student:user-${id}`);
+        classDoc.settings = {
+          ...(classDoc.settings || {}),
+          stage: { content: null, boardOpen: false, page: 1, boardPage: 1 },
+          boardWriters: [],
+          presenters: permanentPresenters,
+          allowAllMicrophones: false,
+          roomLocked: false,
+        };
+        classDoc.markModified('settings');
+        classDoc.isLive = false;
+        classDoc.sessionActive = false;
+        classDoc.sessionOpenedAt = null;
+        classDoc.emptySince = null;
+        await classDoc.save();
+      } else if (target?.isLive) {
+        target.isLive = false;
+        await target.save();
+      }
+    } catch (err) { console.warn('[meeting] end bookkeeping failed:', err.message); }
+  });
 }
+
+startLifecycleWatchdog(finishClass);
 
 router.post('/:channel/end', loadTarget, requireStaff, requireClass, async (req, res) => {
   const minutes = Number(req.body?.afterMinutes || 0);
@@ -433,10 +467,10 @@ router.post('/:channel/participants/:identity', loadTarget, requireStaff, async 
     for (const n of (source === 'screen' ? ['screen', 'screen_audio'] : [source])) { if (action === 'grant') names.add(n); else names.delete(n); }
     await setSources(room, identity, names);
     if (action === 'revoke-source') {
-      const targetSource = SOURCE[source];
+      const targetSources = source === 'screen' ? [SOURCE.screen, SOURCE.screen_audio] : [SOURCE[source]];
       const info = await roomService().getParticipant(room, identity).catch(() => null);
       for (const track of info?.tracks || []) {
-        if (track.source === targetSource && !track.muted) {
+        if (targetSources.includes(track.source) && !track.muted) {
           await roomService().mutePublishedTrack(room, identity, track.sid, true).catch(() => {});
         }
       }

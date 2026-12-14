@@ -16,7 +16,17 @@ const { loadOrganizationContext } = require('../utils/organizationScope');
 const { loadOrganizationPlan, isStudioAllowed } = require('../utils/orgPlan');
 const { getClientIp } = require('../utils/clientIp');
 const { setParticipantMeta, recordSessionJoin } = require('../utils/participantMeta');
+const { buildDeviceIdentity, allocateDisplayName } = require('../utils/multiDevice');
+const { markSessionActive, clearEmptySince } = require('../services/classLifecycle');
 const { findStreamTarget, findScopedStreamTarget, canManageStreamTarget, isClassTarget, streamName } = require('../utils/streamTarget');
+
+function isSecureRequest(req) {
+  if (req?.secure) return true;
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return cookieSecure;
+}
 
 const router = express.Router();
 
@@ -39,6 +49,9 @@ router.get('/token', async (req, res) => {
 
   const ip = getClientIp(req);
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
+  const siteSettings = await SiteSettings.get().catch(() => ({ allowMultipleDevices: false }));
+  const allowMultipleDevices = Boolean(siteSettings?.allowMultipleDevices);
+  const deviceCookieOpts = { httpOnly: true, sameSite: 'lax', secure: isSecureRequest(req), maxAge: 6 * 60 * 60 * 1000 };
   // If an explicit per-channel room_session_<channel> cookie exists (e.g. Guest or link join),
   // skip the global staff auth cookie so Guest mode never leaks Admin privileges from another tab.
   let hasExplicitRoomSession = false;
@@ -59,17 +72,31 @@ router.get('/token', async (req, res) => {
         ? canManageStreamTarget(req, target)
         : user.role === 'owner' || (user.role === 'admin' && String(target.managedBy) === String(user._id)));
       if (user && canAccess) {
-        setParticipantMeta(channel, `staff:${user._id}`, {
+        const deviceId = req.cookies?.[`device_${channel}`] || crypto.randomUUID();
+        if (allowMultipleDevices) res.cookie(`device_${channel}`, deviceId, deviceCookieOpts);
+        const staffSubId = buildDeviceIdentity(user._id.toString(), deviceId, allowMultipleDevices);
+        const fullStaffId = `staff:${staffSubId}`;
+        const existingParticipants = allowMultipleDevices
+          ? await roomService().listParticipants(roomName(channel)).catch(() => [])
+          : [];
+        const baseStaffName = user.displayName || user.username;
+        const staffDisplayName = allowMultipleDevices
+          ? allocateDisplayName({ channel, baseName: baseStaffName, identity: fullStaffId, existingParticipants })
+          : baseStaffName;
+        setParticipantMeta(channel, fullStaffId, {
           ip,
           isGuest: false,
           username: user.username,
-          displayName: user.displayName || user.username,
+          displayName: staffDisplayName,
           userAgent,
         });
+        if (isClassTarget(target)) {
+          await markSessionActive(channel).catch(() => {});
+        }
         const participantToken = await createStaffToken({
           channel,
-          identity: user._id.toString(),
-          name: user.displayName || user.username,
+          identity: staffSubId,
+          name: staffDisplayName,
           publish: target.mode === 'desktop',
         });
         return res.json({ serverUrl: livekitWsUrl, participantToken, roomName: roomName(channel), role: user.role });
@@ -91,7 +118,11 @@ router.get('/token', async (req, res) => {
       if (activeBan) {
         return res.status(403).json({ error: modService.formatBanMessage(activeBan) });
       }
-      const fullIdentity = `student:${who}`;
+      const baseFullIdentity = `student:${who}`;
+      const deviceCookie = req.cookies?.[`device_${channel}`];
+      const activeDeviceId = deviceCookie || crypto.randomUUID();
+      const effectiveWho = (!isGuest && allowMultipleDevices) ? buildDeviceIdentity(who, activeDeviceId, true) : who;
+      const fullIdentity = `student:${effectiveWho}`;
       const participants = await roomService().listParticipants(roomName(channel)).catch(() => []);
       const alreadyInRoom = participants.some((p) => p.identity === fullIdentity);
 
@@ -109,42 +140,59 @@ router.get('/token', async (req, res) => {
         }
       }
 
-      // Single-device enforcement for registered organization students
+      // Single-device vs Multi-device enforcement for registered organization students
       if (userId) {
-        const deviceCookie = req.cookies?.[`device_${channel}`];
-        const existingSession = await RoomSession.findOne({ channel, externalUserId: who });
-        if (existingSession && existingSession.expiresAt > new Date()) {
-          const sameDevice = deviceCookie && deviceCookie === existingSession.deviceId;
-          if (!sameDevice && alreadyInRoom) {
-            return res.status(409).json({ error: 'این حساب دانش‌آموز هم‌اکنون از یک دستگاه دیگر در کلاس فعال است.' });
+        if (!allowMultipleDevices) {
+          const existingSession = await RoomSession.findOne({ channel, externalUserId: who });
+          if (existingSession && existingSession.expiresAt > new Date()) {
+            const sameDevice = deviceCookie && deviceCookie === existingSession.deviceId;
+            if (!sameDevice && alreadyInRoom) {
+              return res.status(409).json({ error: 'این حساب دانش‌آموز هم‌اکنون از یک دستگاه دیگر در کلاس فعال است.' });
+            }
+            existingSession.lastSeenAt = new Date();
+            existingSession.ip = ip;
+            if (!sameDevice) existingSession.deviceId = activeDeviceId;
+            await existingSession.save().catch(() => {});
+            res.cookie(`device_${channel}`, existingSession.deviceId, deviceCookieOpts);
+          } else {
+            await RoomSession.findOneAndUpdate(
+              { channel, externalUserId: who },
+              { displayName: whoName, isGuest: false, ip, userAgent, sessionId: crypto.randomUUID(), deviceId: activeDeviceId, lastSeenAt: new Date(), expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000) },
+              { upsert: true }
+            ).catch(() => {});
+            res.cookie(`device_${channel}`, activeDeviceId, deviceCookieOpts);
           }
-          existingSession.lastSeenAt = new Date();
-          existingSession.ip = ip;
-          if (!sameDevice) existingSession.deviceId = deviceCookie || crypto.randomUUID();
-          await existingSession.save().catch(() => {});
-          res.cookie(`device_${channel}`, existingSession.deviceId, { httpOnly: true, sameSite: 'lax', secure: cookieSecure, maxAge: 6 * 60 * 60 * 1000 });
         } else {
-          const deviceId = deviceCookie || crypto.randomUUID();
+          // Multi-device ON: track each device session independently using device-scoped externalUserId
+          // (compatible with existing { channel, externalUserId } unique index without DB migration)
           await RoomSession.findOneAndUpdate(
-            { channel, externalUserId: who },
-            { displayName: whoName, isGuest: false, ip, userAgent, sessionId: crypto.randomUUID(), deviceId, lastSeenAt: new Date(), expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000) },
+            { channel, externalUserId: effectiveWho },
+            { displayName: whoName, isGuest: false, ip, userAgent, sessionId: crypto.randomUUID(), deviceId: activeDeviceId, lastSeenAt: new Date(), expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000) },
             { upsert: true }
           ).catch(() => {});
-          res.cookie(`device_${channel}`, deviceId, { httpOnly: true, sameSite: 'lax', secure: cookieSecure, maxAge: 6 * 60 * 60 * 1000 });
+          res.cookie(`device_${channel}`, activeDeviceId, deviceCookieOpts);
         }
       }
 
-      const isPresenter = presenterList.includes(fullIdentity) || (userId && presenterUsers.includes(String(userId)));
+      // Server-side automatic display-name numbering when multi-device is enabled (or duplicate guest names)
+      const effectiveName = (allowMultipleDevices || isGuest)
+        ? allocateDisplayName({ channel, baseName: whoName, identity: fullIdentity, existingParticipants: participants })
+        : whoName;
+
+      const isPresenter = presenterList.includes(fullIdentity) || presenterList.includes(baseFullIdentity) || (userId && presenterUsers.includes(String(userId)));
       const canPublish = Boolean(isPresenter || allowAllMics);
       const canPublishSources = isPresenter ? ALL_PUBLISH_SOURCES : allowAllMics ? [TrackSource.MICROPHONE] : [];
 
-      setParticipantMeta(channel, fullIdentity, { ip, phone, isGuest, username, displayName: whoName, userAgent });
-      recordSessionJoin({ target, externalUserId: who, userId, displayName: whoName, isGuest, phone, ip, userAgent }).catch(() => {});
+      setParticipantMeta(channel, fullIdentity, { ip, phone, isGuest, username, displayName: effectiveName, userAgent });
+      recordSessionJoin({ target, externalUserId: effectiveWho, userId, displayName: effectiveName, isGuest, phone, ip, userAgent }).catch(() => {});
+      if (isClassTarget(target)) {
+        clearEmptySince(channel).catch(() => {});
+      }
 
       const participantToken = await createStudentToken({
         channel,
-        identity: who,
-        name: whoName,
+        identity: effectiveWho,
+        name: effectiveName,
         interactive: true,
         canPublish,
         canPublishSources,

@@ -457,6 +457,12 @@ async function handleWebhook(event) {
   if (['participant_joined', 'participant_left'].includes(evType) && !isIngressParticipant(webhookIdentity(event)) && !webhookIdentity(event).startsWith('staff:') && !webhookIdentity(event).startsWith('monitor:')) {
     webhooks.emit(orgId, evType === 'participant_joined' ? 'student.joined' : 'student.left', { class: hookClass, identity: webhookIdentity(event), name: event.participant?.name || '' });
   }
+  const lifecycle = require('./classLifecycle');
+  if (evType === 'participant_joined') {
+    await lifecycle.onParticipantJoined(hookClass.slug, webhookIdentity(event)).catch(() => {});
+  } else if (evType === 'participant_left') {
+    await lifecycle.onParticipantLeft(hookClass.slug).catch(() => {});
+  }
   await syncStudentAttendance(channel, event);
   if (goLive === null) return;
   webhooks.emit(orgId, goLive ? 'class.started' : 'class.ended', { class: hookClass });

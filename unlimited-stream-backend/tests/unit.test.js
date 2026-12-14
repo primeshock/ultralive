@@ -9,6 +9,8 @@ const { sanitizePlanInput, isOrganizationExpired, isOrganizationActive, isStudio
 const { getClientIp, normalizeIp } = require('../src/utils/clientIp');
 const { canManageStreamTarget } = require('../src/utils/streamTarget');
 const { signRoomSession, verifyRoomSession, verifyWpToken } = require('../src/utils/joinToken');
+const { evaluateEmptyTimeout, EMPTY_TIMEOUT_MS, isRealParticipant, withEndLock } = require('../src/services/classLifecycle');
+const { buildDeviceIdentity, stripDeviceSuffix, allocateDisplayName, clearReservationsForTest } = require('../src/utils/multiDevice');
 const crypto = require('node:crypto');
 
 test('orgPlan: sanitizes and clamps quotas safely', () => {
@@ -81,4 +83,70 @@ test('joinToken: signs and verifies room sessions and WP HMAC tokens', () => {
   const wp = verifyWpToken(`${payloadB64}.${sig}`);
   assert.equal(wp.userId, 'wp-9');
   assert.equal(wp.displayName, 'Ali');
+});
+
+test('classLifecycle: enforces 30-minute empty-room timeout and duplicate termination lock', async () => {
+  const now = Date.now();
+  assert.equal(isRealParticipant('student:user-1'), true);
+  assert.equal(isRealParticipant('staff:abc'), true);
+  assert.equal(isRealParticipant('ingress:rtmp-1'), false);
+  assert.equal(isRealParticipant('monitor:tok-1'), false);
+
+  assert.equal(evaluateEmptyTimeout({ sessionActive: false, emptySince: new Date(now - EMPTY_TIMEOUT_MS - 1000) }, now), false);
+  assert.equal(evaluateEmptyTimeout({ sessionActive: true, emptySince: null }, now), false);
+  assert.equal(evaluateEmptyTimeout({ sessionActive: true, emptySince: new Date(now - EMPTY_TIMEOUT_MS + 5000) }, now), false);
+  assert.equal(evaluateEmptyTimeout({ sessionActive: true, emptySince: new Date(now - EMPTY_TIMEOUT_MS) }, now), true);
+
+  let runs = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const first = withEndLock('math101', async () => { runs += 1; await gate; });
+  const second = await withEndLock('math101', async () => { runs += 1; });
+  assert.equal(second, false);
+  release();
+  assert.equal(await first, true);
+  assert.equal(runs, 1);
+});
+
+test('multiDevice: generates independent device identities and race-safe numbered display names', () => {
+  clearReservationsForTest();
+  assert.equal(buildDeviceIdentity('user-42', 'dev-a', false), 'user-42');
+  const idA = buildDeviceIdentity('user-42', 'dev-a', true);
+  const idB = buildDeviceIdentity('user-42', 'dev-b', true);
+  assert.notEqual(idA, idB);
+  assert.equal(stripDeviceSuffix(idA), 'user-42');
+  assert.equal(stripDeviceSuffix(`student:${idB}`), 'student:user-42');
+
+  // Concurrent joins before LiveKit reflects them
+  const n1 = allocateDisplayName({ channel: 'room1', baseName: 'Guest', identity: 'student:g1', existingParticipants: [] });
+  const n2 = allocateDisplayName({ channel: 'room1', baseName: 'Guest', identity: 'student:g2', existingParticipants: [] });
+  const n3 = allocateDisplayName({ channel: 'room1', baseName: 'Guest', identity: 'student:g3', existingParticipants: [] });
+  assert.equal(n1, 'Guest');
+  assert.equal(n2, 'Guest 2');
+  assert.equal(n3, 'Guest 3');
+
+  // Reconnecting device keeps its existing name
+  const reconnect = allocateDisplayName({
+    channel: 'room1',
+    baseName: 'Guest',
+    identity: 'student:g2',
+    existingParticipants: [
+      { identity: 'student:g1', name: 'Guest' },
+      { identity: 'student:g2', name: 'Guest 2' },
+    ],
+  });
+  assert.equal(reconnect, 'Guest 2');
+
+  // Slot reuse when Guest 2 disconnects
+  clearReservationsForTest();
+  const reused = allocateDisplayName({
+    channel: 'room1',
+    baseName: 'Guest',
+    identity: 'student:g4',
+    existingParticipants: [
+      { identity: 'student:g1', name: 'Guest' },
+      { identity: 'student:g3', name: 'Guest 3' },
+    ],
+  });
+  assert.equal(reused, 'Guest 2');
 });

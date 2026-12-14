@@ -227,7 +227,7 @@ router.delete('/channels/:id', async (req, res) => {
 router.get('/settings', async (_req, res) => res.json(withLivekitSettings(await SiteSettings.get())));
 
 router.patch('/settings', async (req, res) => {
-  const { siteName, browserTabTitle, adminPath, logoUrl, allowPublicRegister, enableIntegrations, playbackMode, livekit, appearance } = req.body || {};
+  const { siteName, browserTabTitle, adminPath, logoUrl, allowPublicRegister, enableIntegrations, allowMultipleDevices, playbackMode, livekit, appearance } = req.body || {};
   const update = {};
   if (siteName !== undefined) {
     const name = String(siteName).trim();
@@ -249,6 +249,7 @@ router.patch('/settings', async (req, res) => {
   if (logoUrl !== undefined) update.logoUrl = logoUrl;
   if (allowPublicRegister !== undefined) update.allowPublicRegister = Boolean(allowPublicRegister);
   if (enableIntegrations !== undefined) update.enableIntegrations = Boolean(enableIntegrations);
+  if (allowMultipleDevices !== undefined) update.allowMultipleDevices = Boolean(allowMultipleDevices);
   if (playbackMode !== undefined && ['auto', 'livekit', 'hls'].includes(playbackMode)) update.playbackMode = playbackMode;
   if (livekit !== undefined) update.livekit = normalizeLivekitSettings(livekit);
   if (appearance !== undefined) {

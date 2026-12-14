@@ -4,15 +4,23 @@ import { AuthProvider } from "@/lib/auth-context";
 import { SiteHeader } from "@/components/site-header";
 import { API_URL } from "@/lib/api";
 
+let cachedBrand = { value: null, expiresAt: 0 };
+
 async function getSiteBrand() {
+  const now = Date.now();
+  if (now < cachedBrand.expiresAt) return cachedBrand.value;
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
+  const timeout = setTimeout(() => controller.abort(), 900);
+  const serverApiUrl = process.env.INTERNAL_API_URL || API_URL;
   try {
-    const response = await fetch(`${API_URL}/api/site`, { cache: "no-store", signal: controller.signal });
-    if (!response.ok) return null;
-    return await response.json();
+    const response = await fetch(`${serverApiUrl}/api/site`, { cache: "no-store", signal: controller.signal });
+    if (!response.ok) return cachedBrand.value;
+    const data = await response.json();
+    cachedBrand = { value: data, expiresAt: now + 30_000 };
+    return data;
   } catch {
-    return null;
+    return cachedBrand.value;
   } finally {
     clearTimeout(timeout);
   }

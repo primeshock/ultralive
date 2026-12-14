@@ -48,6 +48,9 @@ function setChatMode(channel, mode) {
 function initChat(httpServer) {
   io = new Server(httpServer, {
     cors: { origin: corsOrigin, credentials: true },
+    pingInterval: 25000,
+    pingTimeout: 60000,
+    connectTimeout: 45000,
   });
 
   // No longer rejects at handshake time — a student has no real account/JWT,

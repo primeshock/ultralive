@@ -27,11 +27,17 @@ function AudioEl({ track }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return undefined;
+    if (!el || !track) return undefined;
     track.attach(el);
+    el.muted = false;
+    el.volume = 1;
+    const playPromise = el.play?.();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {});
+    }
     return () => { track.detach(el); };
   }, [track]);
-  return <audio ref={ref} autoPlay />;
+  return <audio ref={ref} autoPlay playsInline />;
 }
 
 // Plays every remote microphone / screen-share audio track. Local tracks are never played back.
@@ -40,7 +46,7 @@ export function AudioSink({ participants }) {
     <div hidden>
       {participants.filter((p) => !p.isLocal).flatMap((p) => ["microphone", "screen_share_audio"].map((source) => {
         const track = trackOf(p, source);
-        return track ? <AudioEl key={`${p.identity}-${source}`} track={track} /> : null;
+        return track ? <AudioEl key={`${p.identity}-${source}-${track.sid || "t"}`} track={track} /> : null;
       }))}
     </div>
   );

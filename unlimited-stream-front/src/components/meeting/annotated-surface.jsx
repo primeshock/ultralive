@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Pencil, Highlighter, Eraser, Minus, Square, Circle, MoveUpRight, Type, Hand, MousePointer2, ChevronRight, ChevronLeft, Plus, ZoomIn, ZoomOut, RotateCcw, Link2, Expand, Shrink } from "lucide-react";
+import { Pencil, Highlighter, Eraser, Minus, Square, Circle, MoveUpRight, Type, Hand, MousePointer2, Crosshair, ChevronRight, ChevronLeft, Plus, ZoomIn, ZoomOut, RotateCcw, Link2, Expand, Shrink } from "lucide-react";
 import { api, API_URL } from "@/lib/api";
 import { useBoardVersion } from "./board-store";
 import { StagePanelContext } from "./stage";
@@ -11,7 +11,7 @@ const MAX_Z = 5;
 const COLORS = ["#111827", "#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#ffffff"]; // taste-skill-ignore (pen colours are user data)
 const WIDTHS = [3, 6, 12];
 const TOOLS = [
-  ["pointer", MousePointer2, "پوینتر لیزری"], ["pan", Hand, "جابه‌جایی صفحه"], ["pen", Pencil, "قلم"], ["hl", Highlighter, "هایلایت"], ["eraser", Eraser, "پاک‌کن"],
+  ["pointer", Crosshair, "پوینتر لیزری"], ["select", MousePointer2, "انتخاب و جابه‌جایی"], ["pan", Hand, "جابه‌جایی صفحه"], ["pen", Pencil, "قلم"], ["hl", Highlighter, "هایلایت"], ["eraser", Eraser, "پاک‌کن"],
   ["line", Minus, "خط"], ["rect", Square, "مستطیل"], ["ellipse", Circle, "بیضی"], ["arrow", MoveUpRight, "فلش"], ["text", Type, "متن"],
 ];
 
@@ -92,10 +92,71 @@ function drawStroke(ctx, s, W, H) {
   ctx.restore();
 }
 
-function hit(s, [px, py], r) {
-  if (s.t === "text" || s.t === "rect" || s.t === "ellipse") {
+function strokeBounds(s, ratio) {
+  if (!s?.p?.length) return null;
+  if (s.t === "text") {
+    const [x, y] = s.p[0];
+    const fontPx = Math.round((s.w || 3) * 6 + 14);
+    const lines = String(s.s || "").split("\n");
+    const maxChars = Math.max(2, ...lines.map((l) => l.length));
+    const estW = Math.min(0.65, Math.max(0.06, (maxChars * fontPx * 0.58) / BASE_W));
+    const estH = Math.max(0.035, (lines.length * (fontPx + 6)) / (BASE_W * ratio));
+    // Text is drawn RTL with textAlign='right', so anchor x is the right edge
+    return { minX: Math.max(0, x - estW), maxX: x, minY: y, maxY: Math.min(1, y + estH) };
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of s.p) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+function drawSelectionBox(ctx, s, W, H, ratio) {
+  const b = strokeBounds(s, ratio);
+  if (!b) return;
+  const pad = 8;
+  const x = b.minX * W - pad;
+  const y = b.minY * H - pad;
+  const w = Math.max(18, (b.maxX - b.minX) * W + pad * 2);
+  const h = Math.max(18, (b.maxY - b.minY) * H + pad * 2);
+  ctx.save();
+  ctx.strokeStyle = "#0ea5e9";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 5]);
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#ffffff";
+  for (const [cx, cy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
+    ctx.beginPath();
+    ctx.rect(cx - 4, cy - 4, 8, 8);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function translateStroke(s, dx, dy) {
+  return {
+    ...s,
+    p: s.p.map(([x, y]) => [
+      Math.round(Math.min(1, Math.max(0, x + dx)) * 10000) / 10000,
+      Math.round(Math.min(1, Math.max(0, y + dy)) * 10000) / 10000,
+    ]),
+  };
+}
+
+function hit(s, [px, py], r, ratio = 9 / 16) {
+  if (s.t === "text") {
+    const b = strokeBounds(s, ratio);
+    if (!b) return false;
+    return px >= b.minX - r && px <= b.maxX + r && py >= b.minY - r && py <= b.maxY + r;
+  }
+  if (s.t === "rect" || s.t === "ellipse") {
     const xs = s.p.map((p) => p[0]), ys = s.p.map((p) => p[1]);
-    return px >= Math.min(...xs) - r && px <= Math.max(...xs) + r * (s.t === "text" ? 12 : 1) && py >= Math.min(...ys) - r && py <= Math.max(...ys) + r * (s.t === "text" ? 4 : 1);
+    return px >= Math.min(...xs) - r && px <= Math.max(...xs) + r && py >= Math.min(...ys) - r && py <= Math.max(...ys) + r;
   }
   return s.p.some(([x, y], i) => {
     const near = Math.hypot(x - px, y - py) < r;
@@ -119,6 +180,11 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   const [pdfRatio, setRatio] = useState(9 / 16);
   const ratio = pdf ? pdfRatio : 9 / 16;
   const [draft, setDraft] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [dragStroke, setDragStroke] = useState(null);
+  const [textEditor, setTextEditor] = useState(null); // { id: string | null, x, y, value, color, width }
+  const textInputRef = useRef(null);
+  const lastTap = useRef({ id: null, at: 0 });
   const [localPointer, setLocalPointer] = useState(null);
   const [own, setOwn] = useState({ z: 1, cx: 0.5, cy: 0.5, ts: 0 }); // own view: zoom + centre + timestamp
   const stagePanel = useContext(StagePanelContext);
@@ -200,10 +266,31 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
     const ctx = el.getContext("2d");
     ctx.setTransform(pxW / BASE_W, 0, 0, pxW / BASE_W, 0, 0);
     const Hh = BASE_W * ratio;
-    for (const s of store.get(boardKey)) drawStroke(ctx, s, BASE_W, Hh);
+    const strokes = store.get(boardKey);
+    for (const s of strokes) {
+      if (dragStroke && s.id === dragStroke.id) continue;
+      if (textEditor?.id && s.id === textEditor.id) continue;
+      drawStroke(ctx, s, BASE_W, Hh);
+    }
     for (const s of store.getLive(boardKey)) drawStroke(ctx, s, BASE_W, Hh);
+    if (dragStroke) drawStroke(ctx, dragStroke, BASE_W, Hh);
     if (draft) drawStroke(ctx, draft, BASE_W, Hh);
-  }, [store, boardKey, pxW, pxH, ratio, draft, version, fit.w]);
+    const activeSelected = tool === "select" ? selectedId : null;
+    if (canDraw && activeSelected) {
+      const targetStroke = (dragStroke && dragStroke.id === activeSelected)
+        ? dragStroke
+        : strokes.find((s) => s.id === activeSelected);
+      if (targetStroke) drawSelectionBox(ctx, targetStroke, BASE_W, Hh, ratio);
+    }
+  }, [store, boardKey, pxW, pxH, ratio, draft, dragStroke, textEditor, selectedId, tool, canDraw, version, fit.w]);
+
+  useEffect(() => {
+    if (textEditor && textInputRef.current) {
+      textInputRef.current.focus();
+      const len = textInputRef.current.value.length;
+      textInputRef.current.setSelectionRange(len, len);
+    }
+  }, [textEditor?.id, textEditor?.x, textEditor?.y]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = useCallback(() => {
     if (!canDraw) return;
@@ -213,7 +300,26 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   useEffect(() => () => clearTimeout(saveTimer.current), [boardKey]);
 
   const norm = (e) => { const r = inkRef.current.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
-  const fire = (message, opts) => { publish?.({ ...message, key: boardKey }, opts); };
+  const fire = useCallback((message, opts) => { publish?.({ ...message, key: boardKey }, opts); }, [publish, boardKey]);
+
+  useEffect(() => {
+    if (!canDraw || tool !== "select" || !selectedId || textEditor) return undefined;
+    const onKey = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        store.remove(boardKey, [selectedId]);
+        fire({ type: "wb-del", ids: [selectedId] });
+        setSelectedId(null);
+        save();
+      } else if (e.key === "Escape") {
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canDraw, tool, selectedId, textEditor, store, boardKey, fire, save]);
 
   // ---- view changes (zoom / pan). Presenter's changes soft-sync to viewers; viewers can adjust freely anytime.
   const commitView = useCallback((next) => {
@@ -250,12 +356,53 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   });
 
   function erase(p) {
-    const ids = store.get(boardKey).filter((s) => hit(s, p, 0.02)).map((s) => s.id);
+    const ids = store.get(boardKey).filter((s) => hit(s, p, 0.02, ratio)).map((s) => s.id);
     if (!ids.length) return;
     store.remove(boardKey, ids); fire({ type: "wb-del", ids }); save();
   }
 
+  function commitTextEditor(editor) {
+    if (!editor) return;
+    const trimmed = String(editor.value || "").trim().slice(0, 300);
+    setTextEditor(null);
+    if (!trimmed) {
+      if (editor.id) {
+        store.remove(boardKey, [editor.id]);
+        fire({ type: "wb-del", ids: [editor.id] });
+        setSelectedId((cur) => (cur === editor.id ? null : cur));
+        save();
+      }
+      return;
+    }
+    const stroke = {
+      id: editor.id || crypto.randomUUID(),
+      t: "text",
+      c: editor.color,
+      w: editor.width,
+      p: [[Math.round(editor.x * 10000) / 10000, Math.round(editor.y * 10000) / 10000]],
+      s: trimmed,
+    };
+    if (editor.id) {
+      store.update(boardKey, stroke);
+      fire({ type: "wb-update", stroke });
+      save();
+    } else {
+      commit(stroke);
+    }
+  }
+
+  function findTopStrokeAt(p) {
+    const list = store.get(boardKey);
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (hit(list[i], p, 0.022, ratio)) return list[i];
+    }
+    return null;
+  }
+
   function down(e) {
+    if (textEditor) {
+      commitTextEditor(textEditor);
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 2) { // pinch
@@ -273,10 +420,37 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
       fire({ type: "wb-pointer", x: Math.round(p[0] * 1000) / 1000, y: Math.round(p[1] * 1000) / 1000, active: true }, { reliable: false });
       return;
     }
+    if (tool === "select") {
+      const found = findTopStrokeAt(p);
+      if (!found) {
+        setSelectedId(null);
+        gesture.current = null;
+        return;
+      }
+      const tapTime = e.timeStamp || 0;
+      // Double-click / double-tap an existing text element to edit it inline
+      if (found.t === "text" && lastTap.current.id === found.id && tapTime - lastTap.current.at < 350) {
+        lastTap.current = { id: null, at: 0 };
+        setSelectedId(found.id);
+        setTextEditor({ id: found.id, x: found.p[0][0], y: found.p[0][1], value: found.s || "", color: found.c, width: found.w });
+        gesture.current = null;
+        return;
+      }
+      lastTap.current = { id: found.id, at: tapTime };
+      setSelectedId(found.id);
+      gesture.current = { type: "move", orig: found, start: p, moved: false };
+      setDragStroke(found);
+      return;
+    }
     if (tool === "eraser") { erase(p); setDraft({ t: "eraser-active", p: [], c: "#000", w: 1 }); return; }
     if (tool === "text") {
-      const text = window.prompt("متن را وارد کنید");
-      if (text?.trim()) commit({ id: crypto.randomUUID(), t: "text", c: color, w: width, p: [p], s: text.trim().slice(0, 300) });
+      // Open inline editable text box directly on the canvas (no browser prompt dialog)
+      const existing = findTopStrokeAt(p);
+      if (existing && existing.t === "text") {
+        setTextEditor({ id: existing.id, x: existing.p[0][0], y: existing.p[0][1], value: existing.s || "", color: existing.c, width: existing.w });
+      } else {
+        setTextEditor({ id: null, x: p[0], y: p[1], value: "", color, width });
+      }
       return;
     }
     gesture.current = { type: "draw" };
@@ -293,6 +467,21 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
     }
     if (g?.type === "pan") {
       commitView({ z, cx: g.cx - (e.clientX - g.x) / W, cy: g.cy - (e.clientY - g.y) / H });
+      return;
+    }
+    if (g?.type === "move" && canDraw) {
+      const p = norm(e);
+      const dx = p[0] - g.start[0];
+      const dy = p[1] - g.start[1];
+      if (!g.moved && Math.hypot(dx, dy) < 0.003) return;
+      g.moved = true;
+      const movedStroke = translateStroke(g.orig, dx, dy);
+      setDragStroke(movedStroke);
+      const now = Date.now();
+      if (now - liveSent.current > 55) {
+        liveSent.current = now;
+        fire({ type: "wb-live", stroke: movedStroke }, { reliable: false });
+      }
       return;
     }
     if (canDraw && tool === "pointer") {
@@ -335,6 +524,17 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
     pointers.current.delete(e.pointerId);
     const g = gesture.current;
     if (g?.type === "pinch" || g?.type === "pan") { if (pointers.current.size === 0) gesture.current = null; return; }
+    if (g?.type === "move") {
+      gesture.current = null;
+      const finalStroke = dragStroke;
+      setDragStroke(null);
+      if (g.moved && finalStroke) {
+        store.update(boardKey, finalStroke);
+        fire({ type: "wb-update", stroke: finalStroke });
+        save();
+      }
+      return;
+    }
     gesture.current = null;
     if (!draft) return;
     setDraft(null);
@@ -371,7 +571,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   const activeLaser = (tool === "pointer" && localPointer) || (remotePointer?.active && remotePointer.key === boardKey ? remotePointer : null);
   const btn = "grid size-8 shrink-0 place-items-center rounded-lg transition";
   const gbtn = "grid size-7 place-items-center rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] text-white transition hover:bg-[var(--s3)] disabled:opacity-40";
-  const panCursor = !canDraw || tool === "pan" ? (z > 1 ? "cursor-grab" : "") : tool === "pointer" ? "cursor-none" : "cursor-crosshair";
+  const panCursor = !canDraw || tool === "pan" ? (z > 1 ? "cursor-grab" : "") : tool === "pointer" ? "cursor-none" : tool === "select" ? (dragStroke ? "cursor-grabbing" : "cursor-default") : tool === "text" ? "cursor-text" : "cursor-crosshair";
   return (
     <div className="relative flex h-full w-full flex-col">
       <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-[var(--ground)]">
@@ -383,6 +583,38 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
               <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-slate-950/35 text-xs font-medium text-white backdrop-blur-[2px]">
                 {pdfProgress > 0 && pdfProgress < 100 ? `در حال دریافت فایل PDF... ${pdfProgress}٪` : "در حال بارگذاری فایل PDF..."}
               </div>
+            )}
+            {textEditor && (
+              <textarea
+                ref={textInputRef}
+                dir="rtl"
+                rows={Math.max(1, textEditor.value.split("\n").length)}
+                value={textEditor.value}
+                onChange={(e) => setTextEditor((cur) => (cur ? { ...cur, value: e.target.value.slice(0, 300) } : cur))}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setTextEditor(null);
+                  } else if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    commitTextEditor(textEditor);
+                  }
+                }}
+                onBlur={() => commitTextEditor(textEditor)}
+                onPointerDown={(e) => e.stopPropagation()}
+                placeholder="متن..."
+                className="absolute z-30 min-w-[120px] max-w-[60%] resize-none overflow-hidden rounded-lg border-2 border-sky-400 bg-white/90 px-2 py-1 text-right shadow-lg outline-none"
+                style={{
+                  left: `${textEditor.x * 100}%`,
+                  top: `${textEditor.y * 100}%`,
+                  transform: "translateX(-100%)",
+                  color: textEditor.color === "#ffffff" ? "#111827" : textEditor.color,
+                  fontSize: `${Math.max(12, Math.round((textEditor.width * 6 + 14) * (W / BASE_W)))}px`,
+                  lineHeight: 1.25,
+                  fontFamily: "Vazirmatn, Tahoma, sans-serif",
+                }}
+              />
             )}
             {activeLaser && (
               <span

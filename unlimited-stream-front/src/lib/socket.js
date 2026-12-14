@@ -10,6 +10,12 @@ export function getSocket() {
     socket = io(API_URL, {
       withCredentials: true,
       autoConnect: false,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 10000,
+      randomizationFactor: 0.3,
+      timeout: 20000,
     });
   }
   return socket;

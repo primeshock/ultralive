@@ -15,6 +15,7 @@ const siteSettingsSchema = new mongoose.Schema(
     faviconVersion: { type: Number, default: 0 },
     allowPublicRegister: { type: Boolean, default: false },
     enableIntegrations: { type: Boolean, default: false },
+    allowMultipleDevices: { type: Boolean, default: false },
     playbackMode: { type: String, enum: ['auto', 'livekit', 'hls'], default: 'auto' },
     livekit: { type: Object, default: recommendedLivekitSettings },
     appearance: {

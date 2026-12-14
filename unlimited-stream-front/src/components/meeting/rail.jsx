@@ -8,7 +8,7 @@ import { ModeSwitch } from "./mode-switch";
 import { Tip } from "./tip";
 import { INK_TOOLS, INK_COLORS, INK_WIDTHS } from "./annotated-surface";
 
-const PRIMARY = ["pointer", "pan", "pen", "hl", "eraser", "text"];
+const PRIMARY = ["pointer", "select", "pan", "pen", "hl", "eraser", "text"];
 const SHAPES = ["line", "rect", "ellipse", "arrow"];
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
