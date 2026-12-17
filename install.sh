@@ -10,6 +10,7 @@
 #   --email you@mail.com    contact e-mail for Let's Encrypt
 #   --owner-user NAME  --owner-pass PASS
 #   --branch NAME           git branch to install (default: ultralive)
+#   --local-src DIR         install from a local source folder (offline / no GitHub access)
 #   --fresh                 wipe the existing install (a backup is taken first) and start clean
 #   --no-ufw                skip UFW firewall configuration (for cloud firewalls)
 #   --skip-egress           do not start LiveKit Egress recording container (saves RAM on 1-vCPU VPS)
@@ -22,7 +23,7 @@ BRANCH="ultralive"
 APP_DIR="/opt/unlimited-stream"
 LIVEKIT_DIR="/opt/livekit"
 NODE_MAJOR=22
-DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_EGRESS="false"
+DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_EGRESS="false"; LOCAL_SRC=""
 
 c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 log()  { echo; echo "${c_ok}▶ $*${c_off}"; }
@@ -37,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --owner-user) OWNER_USER="${2:-}"; shift 2 ;;
     --owner-pass) OWNER_PASS="${2:-}"; shift 2 ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
+    --local-src) LOCAL_SRC="${2:-}"; shift 2 ;;
     --yes|-y) ASSUME_YES="true"; shift ;;
     --fresh) FORCE_FRESH="true"; shift ;;
     --no-ufw) NO_UFW="true"; shift ;;
@@ -169,7 +171,15 @@ fresh_cleanup() {
   for c in $(docker ps -a --format '{{.Names}}' | grep -E '^(ultralive-mongo|unlimited-stream-mongo)' || true); do docker rm -f "$c" >/dev/null 2>&1 || true; done
   for v in $(docker volume ls -q | grep -E '^ultralive-mongo-' || true); do docker volume rm "$v" >/dev/null 2>&1 || true; done
 }
-if [[ "$MODE" == "keep" ]]; then
+if [[ -n "$LOCAL_SRC" ]]; then
+  [[ -d "$LOCAL_SRC/unlimited-stream-backend" && -d "$LOCAL_SRC/unlimited-stream-front" ]] || die "Invalid --local-src directory: $LOCAL_SRC"
+  if [[ "$MODE" == "fresh" ]]; then
+    fresh_cleanup
+    mkdir -p "$APP_DIR"
+  fi
+  echo "Copying application source from local directory: ${LOCAL_SRC}"
+  cp -a "$LOCAL_SRC"/. "$APP_DIR"/
+elif [[ "$MODE" == "keep" ]]; then
   git -C "$APP_DIR" fetch --quiet origin "$BRANCH"
   git -C "$APP_DIR" checkout -q -B "$BRANCH" "origin/$BRANCH"
 else
