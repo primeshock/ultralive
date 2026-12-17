@@ -23,30 +23,45 @@ export function VideoSurface({ track, className = "", mirror = false, fit = "cov
   return <video ref={ref} autoPlay playsInline muted className={`absolute inset-0 h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"} ${mirror ? "-scale-x-100" : ""} ${className}`} />;
 }
 
-function AudioEl({ track }) {
+function AudioEl({ track, muted = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
     if (!el || !track) return undefined;
     track.attach(el);
-    el.muted = false;
+    el.muted = Boolean(muted);
     el.volume = 1;
-    const playPromise = el.play?.();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {});
+    if (!muted) {
+      const playPromise = el.play?.();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {});
+      }
     }
     return () => { track.detach(el); };
-  }, [track]);
-  return <audio ref={ref} autoPlay playsInline />;
+  }, [track]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.muted = Boolean(muted);
+    if (!muted) {
+      const playPromise = el.play?.();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {});
+      }
+    }
+  }, [muted]);
+
+  return <audio ref={ref} autoPlay playsInline muted={muted} />;
 }
 
 // Plays every remote microphone / screen-share audio track. Local tracks are never played back.
-export function AudioSink({ participants }) {
+export function AudioSink({ participants, muted = false }) {
   return (
     <div hidden>
       {participants.filter((p) => !p.isLocal).flatMap((p) => ["microphone", "screen_share_audio"].map((source) => {
         const track = trackOf(p, source);
-        return track ? <AudioEl key={`${p.identity}-${source}-${track.sid || "t"}`} track={track} /> : null;
+        return track ? <AudioEl key={`${p.identity}-${source}-${track.sid || "t"}`} track={track} muted={muted} /> : null;
       }))}
     </div>
   );
@@ -65,7 +80,7 @@ export function ParticipantTile({ participant, onClick, onCloseCamera, active, c
       className={`group relative isolate w-full overflow-hidden rounded-2xl border bg-[var(--s1)] text-right transition ${fill ? "h-full min-h-[160px]" : "aspect-video"} ${participant.isSpeaking ? "border-cyan-300/80 ring-2 ring-cyan-300/40" : "border-[var(--line)] hover:border-white/30"} ${active ? "ring-2 ring-[var(--accent-ink)]" : ""}`}
     >
       {camera ? (
-        <VideoSurface track={camera} mirror={participant.isLocal} className={zoom ? "scale-[1.06]" : ""} />
+        <VideoSurface track={camera} mirror={false} className={zoom ? "scale-[1.06]" : ""} />
       ) : (
         <div className="grid h-full w-full place-items-center bg-[var(--s1)]">
           <span className={`grid place-items-center rounded-full bg-[var(--s2)] font-semibold text-[var(--ink)] ring-1 ring-white/15 ${compact ? "size-10 text-base" : "size-16 text-2xl"}`}>{initials(participant.name)}</span>

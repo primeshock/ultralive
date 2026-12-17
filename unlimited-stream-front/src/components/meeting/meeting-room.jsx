@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioWaveform, BarChart3, ChevronUp, Clock, Mic, MicOff, ThumbsUp, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, VolumeX } from "lucide-react";
+import { AudioWaveform, BarChart3, ChevronUp, Clock, Mic, MicOff, ThumbsUp, Video, VideoOff, MonitorUp, MonitorOff, Hand, MessageSquare, Users, FolderOpen, PhoneOff, Maximize2, Loader2, WifiOff, PanelRightClose, PanelRightOpen, Volume2, VolumeX } from "lucide-react";
 import { LiveChat } from "@/components/live-chat";
 import { NetworkMonitor } from "@/components/network-monitor";
 import { collectRtcStats } from "@/lib/livekit-stats";
@@ -178,6 +178,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [boardWriters, setBoardWriters] = useState([]);
   const [reactions, setReactions] = useState([]);
   const [deviceTestOpen, setDeviceTestOpen] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
   const [chatOn, setChatOn] = useState(chatEnabled !== false);
   const [chatMode, setChatMode] = useState(initialChatMode || "public");
   const [pollOpen, setPollOpen] = useState(false);
@@ -730,6 +731,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
             )}
             {canUse("camera") && <ToolButton icon={camOn ? Video : VideoOff} label={camOn ? "بستن دوربین" : "دوربین"} active={camOn} onClick={() => toggle("cam")} />}
             {canUse("screen") && <ToolButton icon={screenOn ? MonitorOff : MonitorUp} label={screenOn ? "توقف اشتراک" : "اشتراک صفحه"} active={screenOn} onClick={() => toggle("screen")} />}
+            <ToolButton icon={speakerMuted ? VolumeX : Volume2} label={speakerMuted ? "باز کردن صدای کلاس" : "بستن صدای کلاس"} danger={speakerMuted} onClick={() => setSpeakerMuted((m) => !m)} />
             {!isStaff && settings.studentsMayRaiseHand && <ToolButton showLabel icon={Hand} label={handRaised ? "پایین آوردن دست" : "بالا بردن دست"} active={handRaised} onClick={toggleHand} />}
             {isStaff && <ClassSettingsButton channel={channel} settings={settings} mode={mode} studioAllowed={studioAllowed} onMode={onModeChange} onSettings={updateSettings} flash={flash} endsAt={endsAt} direction="up" variant="toolbar" />}
             {isStaff && <EndSessionButton channel={channel} endsAt={endsAt} flash={flash} />}
@@ -743,7 +745,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
         )}
       </div>
 
-      <AudioSink participants={participants} />
+      <AudioSink participants={participants} muted={speakerMuted} />
       <DeviceTestModal open={deviceTestOpen} onClose={() => setDeviceTestOpen(false)} />
       {state === "reconnecting" && <div className="pointer-events-none absolute inset-x-0 top-14 z-40 mx-auto flex w-fit items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-medium text-slate-900"><Loader2 className="size-3.5 animate-spin" />اتصال قطع شد؛ در حال اتصال دوباره...</div>}
       {notice && <div className="pointer-events-none absolute inset-x-0 top-16 z-30 mx-auto w-fit max-w-[90vw] room-float rounded-2xl px-5 py-3 text-sm">{notice}</div>}
