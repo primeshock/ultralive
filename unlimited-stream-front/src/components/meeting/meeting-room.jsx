@@ -186,6 +186,7 @@ function MeetingView({ channel, guest, access, title, organization, organization
   const [camMax, setCamMax] = useState(false);
   const [remoteViews, setRemoteViews] = useState({});
   const [remotePointer, setRemotePointer] = useState(null);
+  const [mediaSync, setMediaSync] = useState(null);
   const [pollTick, setPollTick] = useState(0);
   const [identity, setIdentity] = useState(null);
   const [serverMeta, setServerMeta] = useState({});
@@ -202,6 +203,12 @@ function MeetingView({ channel, guest, access, title, organization, organization
     if (typeof state.studioAllowed === "boolean") setStudioAllowed(state.studioAllowed);
     if (typeof state.maxConcurrentWebcams === "number") setMaxWebcams(state.maxConcurrentWebcams);
     setStage({ ...EMPTY_STAGE, ...state.settings.stage });
+    if (state.settings.stage?.media) {
+      const m = state.settings.stage.media;
+      setMediaSync({ fileId: m.fileId, playing: Boolean(m.playing), currentTime: Number(m.currentTime) || 0, receivedAt: m.updatedAt || Date.now() });
+    } else {
+      setMediaSync(null);
+    }
     setBoardMax((m) => Math.max(m, state.settings.stage?.boardPage || 1));
     setFiles(state.files || []);
     setEndsAt(state.endsAt || null);
@@ -219,7 +226,17 @@ function MeetingView({ channel, guest, access, title, organization, organization
     if (message.type === "wb-view") setRemoteViews((cur) => ({ ...cur, [message.key]: { key: message.key, z: message.z, cx: message.cx, cy: message.cy, receivedAt: Date.now() } }));
     else if (message.type === "wb-pointer") setRemotePointer(message.active ? { key: message.key, x: message.x, y: message.y, active: true } : null);
     else if (message.type?.startsWith("wb-")) store.apply(message);
-    else if (message.type === "stage") { setStage({ ...EMPTY_STAGE, ...message.stage }); setBoardMax((m) => Math.max(m, message.stage?.boardPage || 1)); }
+    else if (message.type === "stage") {
+      setStage({ ...EMPTY_STAGE, ...message.stage });
+      setBoardMax((m) => Math.max(m, message.stage?.boardPage || 1));
+      if (message.stage?.media) {
+        const m = message.stage.media;
+        setMediaSync({ fileId: m.fileId, playing: Boolean(m.playing), currentTime: Number(m.currentTime) || 0, receivedAt: Date.now() });
+      }
+    }
+    else if (message.type === "media-sync") {
+      setMediaSync({ fileId: message.fileId, playing: Boolean(message.playing), currentTime: Number(message.currentTime) || 0, receivedAt: Date.now() });
+    }
     else if (message.type === "settings") setSettings((cur) => ({ ...cur, ...message.settings }));
     else if (message.type === "mode") onModeChange?.(message.mode);
     else if (message.type === "request") setRequest(message.kind);
@@ -332,7 +349,20 @@ function MeetingView({ channel, guest, access, title, organization, organization
       node: isPdf ? (
         <AnnotatedSurface key={stage.content.id} store={store} channel={channel} boardKey={`file:${stage.content.id}:${stage.page}`} pdf={pdfDoc ? { doc: pdfDoc, page: stage.page } : null} pdfProgress={pdfProgress} canDraw={canDrawBoard} remoteView={remoteViews[`file:${stage.content?.id}:${stage.page}`]} remotePointer={remotePointer} publish={publish} ink={ink} registerActions={registerActions} onActivate={activateSurface}
           pager={{ page: stage.page, total: pdfDoc?.numPages || stage.page, canChange: canControl, canAdd: false, set: (n) => { const total = pdfDoc?.numPages || n; const nextPage = Math.min(Math.max(1, n), total); const nextStage = { ...stage, page: nextPage }; setStage(nextStage); publish({ type: "stage", stage: nextStage }); api.meetingStage(channel, { page: nextPage }).catch(() => {}); } }} />
-      ) : <ContentViewer content={stage.content} />,
+      ) : (
+        <ContentViewer
+          content={stage.content}
+          canControl={canControl}
+          mediaSync={mediaSync}
+          speakerMuted={speakerMuted}
+          onMediaControl={({ fileId, playing, currentTime, persist }) => {
+            publish({ type: "media-sync", fileId, playing, currentTime });
+            if (persist) {
+              api.meetingStage(channel, { media: { fileId, playing, currentTime } }).catch(() => {});
+            }
+          }}
+        />
+      ),
     });
   }
   if (stage.boardOpen) {

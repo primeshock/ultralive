@@ -138,7 +138,7 @@ function meetingSettings(target) {
     roomLocked: Boolean(s.roomLocked),
     reactionsEnabled: s.reactionsEnabled !== false,
     allowGuestRename: target.allowGuestRename !== false,
-    stage: { content: s.stage?.content || null, boardOpen: Boolean(s.stage?.boardOpen), page: s.stage?.page || 1, boardPage: s.stage?.boardPage || 1 },
+    stage: { content: s.stage?.content || null, boardOpen: Boolean(s.stage?.boardOpen), page: s.stage?.page || 1, boardPage: s.stage?.boardPage || 1, media: s.stage?.media || null },
   };
 }
 
@@ -236,7 +236,7 @@ router.post('/:channel/mode', loadTarget, requireStaff, requireClass, async (req
 router.post('/:channel/stage', loadTarget, requireManager, requireClass, async (req, res) => {
   const body = req.body || {};
   const current = req.target.settings?.stage || {};
-  const stage = { content: current.content || null, boardOpen: Boolean(current.boardOpen), page: current.page || 1, boardPage: current.boardPage || 1 };
+  const stage = { content: current.content || null, boardOpen: Boolean(current.boardOpen), page: current.page || 1, boardPage: current.boardPage || 1, media: current.media || null };
   if ('fileId' in body) {
     if (body.fileId) {
       if (!mongoose.isValidObjectId(body.fileId)) return res.status(400).json({ error: 'فایل نامعتبر است.' });
@@ -244,9 +244,19 @@ router.post('/:channel/stage', loadTarget, requireManager, requireClass, async (
       if (!file) return res.status(404).json({ error: 'فایل پیدا نشد.' });
       stage.content = fileView(req.channel, file);
       stage.page = 1;
+      stage.media = { fileId: String(file._id), playing: false, currentTime: 0, updatedAt: Date.now() };
     } else {
       stage.content = null;
+      stage.media = null;
     }
+  }
+  if (body.media && typeof body.media === 'object') {
+    stage.media = {
+      fileId: String(body.media.fileId || stage.content?.id || ''),
+      playing: Boolean(body.media.playing),
+      currentTime: Math.max(0, Number(body.media.currentTime) || 0),
+      updatedAt: Date.now(),
+    };
   }
   if (typeof body.boardOpen === 'boolean') stage.boardOpen = body.boardOpen;
   if (Number.isInteger(body.page) && body.page >= 1 && body.page <= 5000) stage.page = body.page;
