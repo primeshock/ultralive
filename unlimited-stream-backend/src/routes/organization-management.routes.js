@@ -160,16 +160,15 @@ router.post('/logo', logoUpload.single('logo'), async (req, res) => {
 router.get('/admins', async (req, res) => {
   const organizationId = requireOrganization(req, res);
   if (!organizationId) return;
-  const filter = { organizationId, role: { $in: ADMIN_ROLES } };
-  if (req.user.role === 'ADMIN_L1') filter.role = { $in: ['ADMIN_L2', 'PRESENTER'] };
-  else if (req.user.role === 'ADMIN_L2') return res.json([]);
+  if (req.user.role === 'ADMIN_L2') return res.json([]);
+  const filter = { organizationId, role: { $in: ['ORGANIZATION_OWNER', ...ADMIN_ROLES] } };
   const users = await User.find(filter).sort({ createdAt: -1 });
   const classes = await Class.find({ organizationId }).select('title slug adminIds presenterUserIds').lean();
   res.json(users.map((u) => {
     const uid = String(u._id);
     const adminClasses = classes.filter((c) => (c.adminIds || []).some((id) => String(id) === uid)).map((c) => ({ id: c._id, title: c.title, slug: c.slug }));
     const presenterClasses = classes.filter((c) => (c.presenterUserIds || []).some((id) => String(id) === uid)).map((c) => ({ id: c._id, title: c.title, slug: c.slug }));
-    return { ...serializeAdmin(u), adminClasses, presenterClasses };
+    return { ...serializeAdmin(u), canManage: canManageAdmin(req, u), adminClasses, presenterClasses };
   }));
 });
 

@@ -11,6 +11,8 @@
 #   --owner-user NAME  --owner-pass PASS
 #   --branch NAME           git branch to install (default: koosha-live-v2)
 #   --fresh                 wipe the existing install (a backup is taken first) and start clean
+#   --no-ufw                skip UFW firewall configuration (for cloud firewalls)
+#   --skip-egress           do not start LiveKit Egress recording container (saves RAM on 1-vCPU VPS)
 #   --yes                   never ask; use defaults / generate passwords
 # Re-running on a server that already has Ultra Live KEEPS all data and just updates it.
 set -Eeuo pipefail
@@ -20,7 +22,7 @@ BRANCH="koosha-live-v2"
 APP_DIR="/opt/unlimited-stream"
 LIVEKIT_DIR="/opt/livekit"
 NODE_MAJOR=22
-DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"
+DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_EGRESS="false"
 
 c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 log()  { echo; echo "${c_ok}▶ $*${c_off}"; }
@@ -37,6 +39,8 @@ while [[ $# -gt 0 ]]; do
     --branch) BRANCH="${2:-}"; shift 2 ;;
     --yes|-y) ASSUME_YES="true"; shift ;;
     --fresh) FORCE_FRESH="true"; shift ;;
+    --no-ufw) NO_UFW="true"; shift ;;
+    --skip-egress) SKIP_EGRESS="true"; shift ;;
     *) die "Unknown option: $1" ;;
   esac
 done
@@ -265,6 +269,9 @@ services:
     volumes: ["${LIVEKIT_DIR}/ingress.yaml:/ingress.yaml:ro"]
     command: --config /ingress.yaml
     depends_on: [redis, livekit]
+EOF
+if [[ "$SKIP_EGRESS" != "true" ]]; then
+cat >> "$LIVEKIT_DIR/docker-compose.yml" <<EOF
   egress:
     image: livekit/egress:latest
     restart: unless-stopped
@@ -277,6 +284,7 @@ services:
       - /opt/ultralive-recordings:/out
     depends_on: [redis, livekit]
 EOF
+fi
 # LiveKit only reads its config at start: a changed key/config MUST recreate the containers,
 # otherwise the old server keeps running with old keys ("invalid API key").
 CONFIG_HASH_AFTER="$(cat "$LIVEKIT_DIR"/*.yaml "$LIVEKIT_DIR"/docker-compose.yml | md5sum | cut -d" " -f1)"
@@ -293,6 +301,7 @@ SCHEME="https"
 if [[ "$MODE" == "fresh" ]]; then
 JWT_SECRET="$(openssl rand -hex 32)"; WP_SECRET="$(openssl rand -hex 32)"; ROOM_SECRET="$(openssl rand -hex 32)"
 cat > "$BACKEND_DIR/.env" <<EOF
+NODE_ENV=production
 PORT=5050
 PUBLIC_PORT=443
 RTMP_PORT=1935
@@ -317,11 +326,14 @@ RECORDINGS_DIR=/opt/ultralive-recordings
 EOF
 chmod 600 "$BACKEND_DIR/.env"
 else
+  env_set_if_missing NODE_ENV production
   env_set_if_missing COOKIE_SECURE true
   env_set_if_missing ALLOW_PANEL_UPDATE true
   env_set_if_missing RECORDINGS_DIR /opt/ultralive-recordings
 fi
+mkdir -p "$BACKEND_DIR/media/class-files" "$BACKEND_DIR/media/organizations" "$BACKEND_DIR/media/thumbnails"
 cat > "$FRONT_DIR/.env.production" <<EOF
+INTERNAL_API_URL=http://127.0.0.1:5050
 NEXT_PUBLIC_API_URL=${SCHEME}://${HOST}
 NEXT_PUBLIC_MEDIA_URL=${SCHEME}://${HOST}
 NEXT_PUBLIC_RTMP_URL=rtmp://${PUBLIC_IP}:1935/live
@@ -349,9 +361,16 @@ SSL_CERT=""; SSL_KEY=""; SSL_MODE=""
 # temporary self-signed cert so nginx can start and answer the ACME challenge on :80
 ul_self_signed "$HOST"; ul_write_nginx "$HOST" "$SSL_CERT" "$SSL_KEY"
 
-ufw --force reset >/dev/null; ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
-for r in OpenSSH 80/tcp 443/tcp 1935/tcp 1936/tcp 7881/tcp 7882/udp; do ufw allow "$r" >/dev/null; done
-ufw --force enable >/dev/null
+if [[ "$NO_UFW" != "true" ]]; then
+  SSH_PORT="$(grep -E '^[[:space:]]*Port[[:space:]]+[0-9]+' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | awk '{print $2}' | head -1 || true)"
+  ufw --force reset >/dev/null; ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
+  ufw allow OpenSSH >/dev/null
+  if [[ -n "$SSH_PORT" && "$SSH_PORT" != "22" ]]; then ufw allow "${SSH_PORT}/tcp" >/dev/null; fi
+  for r in 80/tcp 443/tcp 1935/tcp 1936/tcp 7881/tcp 7882/udp; do ufw allow "$r" >/dev/null; done
+  ufw --force enable >/dev/null
+else
+  warn "Skipped UFW configuration (--no-ufw). Ensure ports 80/tcp, 443/tcp, 1935/tcp, 1936/tcp, 7881/tcp, 7882/udp are open."
+fi
 
 if [[ -n "$DOMAIN" ]]; then
   RESOLVED="$(getent hosts "$DOMAIN" | awk '{print $1}' | head -1 || true)"
@@ -377,25 +396,36 @@ ln -sf "$APP_DIR/deploy/ultralive" /usr/local/bin/ultralive
 
 # ---------------------------------------------------------------------------
 log "9/9 Final checks"
-sleep 4
-curl -ksf "https://127.0.0.1/api/health" -H "Host: ${HOST}" >/dev/null && HEALTH="OK" || HEALTH="FAILED (check: pm2 logs)"
+HEALTH="FAILED (check: pm2 logs)"
+for _ in $(seq 1 10); do
+  if curl -ksf --max-time 4 "https://127.0.0.1/api/health" -H "Host: ${HOST}" >/dev/null 2>&1; then
+    HEALTH="OK"
+    break
+  fi
+  sleep 2
+done
+LK_STATUS="FAILED (run: ultralive doctor)"
+if [[ "$(curl -ksS --max-time 4 "https://127.0.0.1/livekit/" -H "Host: ${HOST}" 2>/dev/null || true)" == "OK" ]]; then
+  LK_STATUS="OK"
+fi
 echo "${c_ok}"
 cat <<EOF
 ╔════════════════════════════════════════════════════════════╗
-  ✅ Installation complete
+  ✅ Ultra Live installation complete
 ╚════════════════════════════════════════════════════════════╝
 EOF
 echo "${c_off}"
 echo "Site:               ${SCHEME}://${HOST}"
-echo "Admin login:        ${SCHEME}://${HOST}/adminlogin"
+echo "Organization login: ${SCHEME}://${HOST}/login"
+echo "Master admin login: ${SCHEME}://${HOST}/adminlogin"
 if [[ "$MODE" == "keep" ]]; then echo "Data:               kept (owner login unchanged)"; else echo "Owner username:     ${OWNER_USER}"; fi
 if [[ "$MODE" == "fresh" ]]; then
   [[ "$GENERATED_PASS" == "true" ]] && echo "Owner password:     ${OWNER_PASS}   ${c_warn}(save it now)${c_off}" || echo "Owner password:     (the one you entered)"
 fi
 echo "SSL:                ${SSL_MODE}"
 echo "API status:         ${HEALTH}"
+echo "LiveKit status:     ${LK_STATUS}"
+echo "Custom Nginx dir:   /etc/nginx/ultralive-custom/*.conf"
 echo "RTMP (OBS):         rtmp://${PUBLIC_IP}:1935/live   — or the LiveKit key from the class panel"
-echo "WordPress secret:   ${BACKEND_DIR}/.env  (WP_JOIN_SECRET)"
-echo "Backup / update:    owner panel → System & backup"
-echo "Manage from shell:   ultralive   (update · logs · status · domain/SSL · backup)"
+echo "Manage from shell:  ultralive   (update · logs · status · domain · ssl · doctor · backup · reset-owner)"
 echo "Install log:        /var/log/ultralive-install.log"

@@ -434,7 +434,10 @@ export function ParticipantsPanel({ channel, rows, isStaff, hiddenForStudents, o
   return (
     <div className="space-y-1.5 p-2">
       <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 text-[11px] text-[var(--ink-3)]">
-        <span>{rows.length} نفر در کلاس</span>
+        <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--s2)] px-2.5 py-1 text-xs font-medium text-white shadow-sm tabular-nums">
+          <span className="size-1.5 rounded-full bg-emerald-400" />
+          <span>{rows.length} نفر در کلاس</span>
+        </span>
         <div className="flex items-center gap-1.5">
           {weak > 0 && <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-amber-200">{weak} اتصال ضعیف</span>}
           {isStaff && handOrder.length > 0 && (

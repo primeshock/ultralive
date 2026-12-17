@@ -404,7 +404,7 @@ function OrganizationAdmins({ classes = [] }) {
   }
 
   const selectedClass = classes.find((c) => String(c.id || c._id) === String(selectedClassId));
-  const systemAdmins = admins.filter((a) => a.role === "ADMIN_L1");
+  const systemAdmins = admins.filter((a) => a.role === "ORGANIZATION_OWNER" || a.role === "ADMIN_L1");
   const classroomAccounts = admins.filter((a) => a.role === "ADMIN_L2" || a.role === "PRESENTER");
 
   return (
@@ -587,16 +587,22 @@ function OrganizationAdmins({ classes = [] }) {
               <div key={admin.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
                 <div>
                   <span className="font-medium">{admin.displayName || admin.username}</span> · <span className="text-xs text-muted-foreground" dir="ltr">{admin.username}</span>
-                  <Badge variant="default" className="mr-2 text-[11px]">مدیر سیستمی (همه کلاس‌ها)</Badge>
+                  <Badge variant={admin.role === "ORGANIZATION_OWNER" ? "secondary" : "default"} className="mr-2 text-[11px]">
+                    {admin.role === "ORGANIZATION_OWNER" ? "مالک سازمان (مدیر کل)" : "مدیر سیستمی (همه کلاس‌ها)"}
+                  </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge variant={admin.status === "ACTIVE" ? "outline" : "secondary"}>{admin.status === "ACTIVE" ? "فعال" : "غیرفعال"}</Badge>
-                  <Button size="sm" variant="outline" onClick={() => setResetTarget({ id: admin.id, username: admin.username, password: "" })}>تغییر رمز</Button>
-                  <Button size="sm" variant="outline" onClick={() => void patchAdmin(admin, { status: admin.status === "ACTIVE" ? "DISABLED" : "ACTIVE" })}>{admin.status === "ACTIVE" ? "غیرفعال" : "فعال"}</Button>
-                  <Button size="sm" variant="destructive" onClick={() => void removeAdmin(admin)}><Trash2 className="size-4" /></Button>
+                  {admin.canManage !== false && admin.role !== "ORGANIZATION_OWNER" && (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => setResetTarget({ id: admin.id, username: admin.username, password: "" })}>تغییر رمز</Button>
+                      <Button size="sm" variant="outline" onClick={() => void patchAdmin(admin, { status: admin.status === "ACTIVE" ? "DISABLED" : "ACTIVE" })}>{admin.status === "ACTIVE" ? "غیرفعال" : "فعال"}</Button>
+                      <Button size="sm" variant="destructive" onClick={() => void removeAdmin(admin)}><Trash2 className="size-4" /></Button>
+                    </>
+                  )}
                 </div>
               </div>
-            )) : <p className="text-xs text-muted-foreground">مدیر سیستمی (ADMIN_L1) تعریف نشده است.</p>}
+            )) : <p className="text-xs text-muted-foreground">مدیر سیستمی تعریف نشده است.</p>}
           </div>
 
           {/* Classroom-scoped accounts overview */}

@@ -131,11 +131,76 @@ function drawSelectionBox(ctx, s, W, H, ratio) {
   ctx.fillStyle = "#ffffff";
   for (const [cx, cy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
     ctx.beginPath();
-    ctx.rect(cx - 4, cy - 4, 8, 8);
+    ctx.rect(cx - 5, cy - 5, 10, 10);
     ctx.fill();
     ctx.stroke();
   }
   ctx.restore();
+}
+
+function hitHandle(s, [px, py], ratio) {
+  const b = strokeBounds(s, ratio);
+  if (!b) return null;
+  const padX = 8 / BASE_W;
+  const padY = 8 / (BASE_W * ratio);
+  const corners = [
+    ["nw", b.minX - padX, b.minY - padY],
+    ["ne", b.maxX + padX, b.minY - padY],
+    ["sw", b.minX - padX, b.maxY + padY],
+    ["se", b.maxX + padX, b.maxY + padY],
+  ];
+  const r = 0.024;
+  for (const [name, cx, cy] of corners) {
+    if (Math.hypot(px - cx, py - cy) <= r) return name;
+  }
+  return null;
+}
+
+function pointInBounds(s, [px, py], ratio, margin = 0.015) {
+  const b = strokeBounds(s, ratio);
+  if (!b) return false;
+  return px >= b.minX - margin && px <= b.maxX + margin && py >= b.minY - margin && py <= b.maxY + margin;
+}
+
+function resizeStroke(orig, handle, [px, py], ratio) {
+  const b = strokeBounds(orig, ratio);
+  if (!b) return orig;
+  const clamp01 = (v) => Math.round(Math.min(1, Math.max(0, v)) * 10000) / 10000;
+
+  if (orig.t === "text") {
+    const oldH = Math.max(0.03, b.maxY - b.minY);
+    const anchorY = handle.startsWith("n") ? b.maxY : b.minY;
+    const nextH = Math.max(0.02, Math.abs(py - anchorY));
+    const scale = nextH / oldH;
+    const nextW = Math.max(1, Math.min(20, Math.round((orig.w || 3) * scale * 10) / 10));
+    const nextX = handle.endsWith("e") ? clamp01(px) : orig.p[0][0];
+    const nextY = handle.startsWith("n") ? clamp01(py) : orig.p[0][1];
+    return { ...orig, w: nextW, p: [[nextX, nextY]] };
+  }
+
+  const minSize = 0.015;
+  let newMinX = b.minX;
+  let newMaxX = b.maxX;
+  let newMinY = b.minY;
+  let newMaxY = b.maxY;
+
+  if (handle.includes("w")) newMinX = Math.min(b.maxX - minSize, Math.max(0, px));
+  if (handle.includes("e")) newMaxX = Math.max(b.minX + minSize, Math.min(1, px));
+  if (handle.includes("n")) newMinY = Math.min(b.maxY - minSize, Math.max(0, py));
+  if (handle.includes("s")) newMaxY = Math.max(b.minY + minSize, Math.min(1, py));
+
+  const oldW = b.maxX - b.minX;
+  const oldH = b.maxY - b.minY;
+  const newW = newMaxX - newMinX;
+  const newH = newMaxY - newMinY;
+
+  return {
+    ...orig,
+    p: orig.p.map(([x, y]) => [
+      clamp01(oldW > 1e-5 ? newMinX + ((x - b.minX) / oldW) * newW : newMinX),
+      clamp01(oldH > 1e-5 ? newMinY + ((y - b.minY) / oldH) * newH : newMinY),
+    ]),
+  };
 }
 
 function translateStroke(s, dx, dy) {
@@ -182,8 +247,10 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   const [draft, setDraft] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [dragStroke, setDragStroke] = useState(null);
+  const [hoverCursor, setHoverCursor] = useState("cursor-default");
   const [textEditor, setTextEditor] = useState(null); // { id: string | null, x, y, value, color, width }
   const textInputRef = useRef(null);
+  const textOpenedAt = useRef(0);
   const lastTap = useRef({ id: null, at: 0 });
   const [localPointer, setLocalPointer] = useState(null);
   const [own, setOwn] = useState({ z: 1, cx: 0.5, cy: 0.5, ts: 0 }); // own view: zoom + centre + timestamp
@@ -285,11 +352,15 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   }, [store, boardKey, pxW, pxH, ratio, draft, dragStroke, textEditor, selectedId, tool, canDraw, version, fit.w]);
 
   useEffect(() => {
-    if (textEditor && textInputRef.current) {
-      textInputRef.current.focus();
-      const len = textInputRef.current.value.length;
-      textInputRef.current.setSelectionRange(len, len);
-    }
+    if (!textEditor) return undefined;
+    const raf = requestAnimationFrame(() => {
+      if (textInputRef.current) {
+        textInputRef.current.focus();
+        const len = textInputRef.current.value.length;
+        textInputRef.current.setSelectionRange(len, len);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
   }, [textEditor?.id, textEditor?.x, textEditor?.y]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = useCallback(() => {
@@ -399,10 +470,32 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
     return null;
   }
 
+  function openTextEditorAt(editorState) {
+    textOpenedAt.current = typeof performance !== "undefined" ? performance.now() : 0;
+    setTextEditor(editorState);
+  }
+
   function down(e) {
     if (textEditor) {
       commitTextEditor(textEditor);
+      if (tool === "text") return;
     }
+    const panning = !canDraw || tool === "pan";
+    if (!panning && tool === "text") {
+      // Do NOT call setPointerCapture on canvas for text tool — otherwise the pointer cycle
+      // steals focus from the newly mounted <textarea> and immediately triggers onBlur.
+      e.preventDefault();
+      onActivate?.(boardKey);
+      const p = norm(e);
+      const existing = findTopStrokeAt(p);
+      if (existing && existing.t === "text") {
+        openTextEditorAt({ id: existing.id, x: existing.p[0][0], y: existing.p[0][1], value: existing.s || "", color: existing.c, width: existing.w });
+      } else {
+        openTextEditorAt({ id: null, x: Math.max(0.14, Math.min(0.97, p[0])), y: Math.max(0.02, Math.min(0.92, p[1])), value: "", color, width });
+      }
+      return;
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 2) { // pinch
@@ -411,7 +504,6 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
       setDraft(null);
       return;
     }
-    const panning = !canDraw || tool === "pan";
     if (panning) { gesture.current = { type: "pan", x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; return; }
     onActivate?.(boardKey);
     const p = norm(e);
@@ -421,7 +513,21 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
       return;
     }
     if (tool === "select") {
-      const found = findTopStrokeAt(p);
+      // 1. Check if grabbing a corner resize handle of the currently selected object
+      const currentSelected = selectedId ? store.get(boardKey).find((s) => s.id === selectedId) : null;
+      if (currentSelected) {
+        const handle = hitHandle(currentSelected, p, ratio);
+        if (handle) {
+          gesture.current = { type: "resize", handle, orig: currentSelected, moved: false };
+          setDragStroke(currentSelected);
+          return;
+        }
+      }
+      // 2. Check if clicking an object directly OR anywhere inside the currently selected bounding box
+      let found = findTopStrokeAt(p);
+      if (!found && currentSelected && pointInBounds(currentSelected, p, ratio)) {
+        found = currentSelected;
+      }
       if (!found) {
         setSelectedId(null);
         gesture.current = null;
@@ -431,8 +537,9 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
       // Double-click / double-tap an existing text element to edit it inline
       if (found.t === "text" && lastTap.current.id === found.id && tapTime - lastTap.current.at < 350) {
         lastTap.current = { id: null, at: 0 };
+        try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
         setSelectedId(found.id);
-        setTextEditor({ id: found.id, x: found.p[0][0], y: found.p[0][1], value: found.s || "", color: found.c, width: found.w });
+        openTextEditorAt({ id: found.id, x: found.p[0][0], y: found.p[0][1], value: found.s || "", color: found.c, width: found.w });
         gesture.current = null;
         return;
       }
@@ -443,16 +550,6 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
       return;
     }
     if (tool === "eraser") { erase(p); setDraft({ t: "eraser-active", p: [], c: "#000", w: 1 }); return; }
-    if (tool === "text") {
-      // Open inline editable text box directly on the canvas (no browser prompt dialog)
-      const existing = findTopStrokeAt(p);
-      if (existing && existing.t === "text") {
-        setTextEditor({ id: existing.id, x: existing.p[0][0], y: existing.p[0][1], value: existing.s || "", color: existing.c, width: existing.w });
-      } else {
-        setTextEditor({ id: null, x: p[0], y: p[1], value: "", color, width });
-      }
-      return;
-    }
     gesture.current = { type: "draw" };
     setDraft({ id: crypto.randomUUID(), t: tool, c: color, w: width, p: [p] });
   }
@@ -469,6 +566,18 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
       commitView({ z, cx: g.cx - (e.clientX - g.x) / W, cy: g.cy - (e.clientY - g.y) / H });
       return;
     }
+    if (g?.type === "resize" && canDraw) {
+      const p = norm(e);
+      g.moved = true;
+      const resized = resizeStroke(g.orig, g.handle, p, ratio);
+      setDragStroke(resized);
+      const now = Date.now();
+      if (now - liveSent.current > 55) {
+        liveSent.current = now;
+        fire({ type: "wb-live", stroke: resized }, { reliable: false });
+      }
+      return;
+    }
     if (g?.type === "move" && canDraw) {
       const p = norm(e);
       const dx = p[0] - g.start[0];
@@ -482,6 +591,18 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
         liveSent.current = now;
         fire({ type: "wb-live", stroke: movedStroke }, { reliable: false });
       }
+      return;
+    }
+    if (canDraw && tool === "select" && !g) {
+      const p = norm(e);
+      const currentSelected = selectedId ? store.get(boardKey).find((s) => s.id === selectedId) : null;
+      if (currentSelected) {
+        const handle = hitHandle(currentSelected, p, ratio);
+        if (handle === "nw" || handle === "se") { setHoverCursor("cursor-nwse-resize"); return; }
+        if (handle === "ne" || handle === "sw") { setHoverCursor("cursor-nesw-resize"); return; }
+        if (pointInBounds(currentSelected, p, ratio)) { setHoverCursor("cursor-move"); return; }
+      }
+      setHoverCursor(findTopStrokeAt(p) ? "cursor-pointer" : "cursor-default");
       return;
     }
     if (canDraw && tool === "pointer") {
@@ -524,7 +645,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
     pointers.current.delete(e.pointerId);
     const g = gesture.current;
     if (g?.type === "pinch" || g?.type === "pan") { if (pointers.current.size === 0) gesture.current = null; return; }
-    if (g?.type === "move") {
+    if (g?.type === "move" || g?.type === "resize") {
       gesture.current = null;
       const finalStroke = dragStroke;
       setDragStroke(null);
@@ -571,7 +692,7 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
   const activeLaser = (tool === "pointer" && localPointer) || (remotePointer?.active && remotePointer.key === boardKey ? remotePointer : null);
   const btn = "grid size-8 shrink-0 place-items-center rounded-lg transition";
   const gbtn = "grid size-7 place-items-center rounded-lg border border-[var(--line-strong)] bg-[var(--pop)] text-white transition hover:bg-[var(--s3)] disabled:opacity-40";
-  const panCursor = !canDraw || tool === "pan" ? (z > 1 ? "cursor-grab" : "") : tool === "pointer" ? "cursor-none" : tool === "select" ? (dragStroke ? "cursor-grabbing" : "cursor-default") : tool === "text" ? "cursor-text" : "cursor-crosshair";
+  const panCursor = !canDraw || tool === "pan" ? (z > 1 ? "cursor-grab" : "") : tool === "pointer" ? "cursor-none" : tool === "select" ? (dragStroke ? "cursor-grabbing" : hoverCursor) : tool === "text" ? "cursor-text" : "cursor-crosshair";
   return (
     <div className="relative flex h-full w-full flex-col">
       <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-[var(--ground)]">
@@ -585,36 +706,55 @@ export function AnnotatedSurface({ store, channel, boardKey, pdf, pdfProgress = 
               </div>
             )}
             {textEditor && (
-              <textarea
-                ref={textInputRef}
-                dir="rtl"
-                rows={Math.max(1, textEditor.value.split("\n").length)}
-                value={textEditor.value}
-                onChange={(e) => setTextEditor((cur) => (cur ? { ...cur, value: e.target.value.slice(0, 300) } : cur))}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setTextEditor(null);
-                  } else if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    commitTextEditor(textEditor);
-                  }
-                }}
-                onBlur={() => commitTextEditor(textEditor)}
+              <div
                 onPointerDown={(e) => e.stopPropagation()}
-                placeholder="متن..."
-                className="absolute z-30 min-w-[120px] max-w-[60%] resize-none overflow-hidden rounded-lg border-2 border-sky-400 bg-white/90 px-2 py-1 text-right shadow-lg outline-none"
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute z-30 flex flex-col items-end gap-1"
                 style={{
                   left: `${textEditor.x * 100}%`,
                   top: `${textEditor.y * 100}%`,
                   transform: "translateX(-100%)",
-                  color: textEditor.color === "#ffffff" ? "#111827" : textEditor.color,
-                  fontSize: `${Math.max(12, Math.round((textEditor.width * 6 + 14) * (W / BASE_W)))}px`,
-                  lineHeight: 1.25,
-                  fontFamily: "Vazirmatn, Tahoma, sans-serif",
                 }}
-              />
+              >
+                <textarea
+                  ref={textInputRef}
+                  autoFocus
+                  dir="rtl"
+                  rows={Math.max(1, textEditor.value.split("\n").length)}
+                  value={textEditor.value}
+                  onChange={(e) => setTextEditor((cur) => (cur ? { ...cur, value: e.target.value.slice(0, 300) } : cur))}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setTextEditor(null);
+                    } else if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      commitTextEditor(textEditor);
+                    }
+                  }}
+                  onBlur={() => {
+                    const elapsed = (typeof performance !== "undefined" ? performance.now() : 999) - textOpenedAt.current;
+                    if (elapsed < 180) {
+                      requestAnimationFrame(() => textInputRef.current?.focus());
+                      return;
+                    }
+                    commitTextEditor(textEditor);
+                  }}
+                  placeholder="متن را بنویسید..."
+                  className="min-w-[140px] max-w-[320px] resize-none overflow-hidden rounded-lg border-2 border-sky-400 bg-white/95 px-2.5 py-1.5 text-right shadow-xl outline-none"
+                  style={{
+                    color: textEditor.color === "#ffffff" ? "#111827" : textEditor.color,
+                    fontSize: `${Math.max(13, Math.round((textEditor.width * 6 + 14) * (W / BASE_W)))}px`,
+                    lineHeight: 1.25,
+                    fontFamily: "Vazirmatn, Tahoma, sans-serif",
+                  }}
+                />
+                <div className="flex items-center gap-1 rounded-md bg-slate-900/90 px-1.5 py-0.5 text-[11px] text-white shadow">
+                  <button type="button" onMouseDown={(e) => { e.preventDefault(); commitTextEditor(textEditor); }} className="rounded bg-sky-500 px-2 py-0.5 font-medium hover:bg-sky-400">ثبت</button>
+                  <button type="button" onMouseDown={(e) => { e.preventDefault(); setTextEditor(null); }} className="rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10">لغو</button>
+                </div>
+              </div>
             )}
             {activeLaser && (
               <span
