@@ -9,13 +9,13 @@ Multi-tenant SaaS virtual classroom & live streaming platform (Skyroom / Alocom 
 Run as `root` on any fresh VPS to install Node.js 22, MongoDB 7, Docker + LiveKit SFU/Ingress/Egress, Nginx, Let's Encrypt SSL, PM2, and the `ultralive` CLI automatically:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/koosha-live-v2/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/ultralive/install.sh)
 ```
 
 ### Non-Interactive / Custom Options
 ```bash
 # Install directly with a domain & Let's Encrypt SSL
-bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/koosha-live-v2/install.sh) \
+bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/ultralive/install.sh) \
   --domain example.com --email admin@example.com
 
 # Useful flags:
@@ -53,7 +53,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/koosha-
 
 | Phase | Scope | Key Files | Status |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | **Unified `Ultra Live` Branding** — Replaced legacy `Koosha` strings across UI, metadata, docs, and load-test runner (preserving infra/env backward compatibility). | `front/src/app/layout.js`, `load-test/runner.js`, `backend/src/services/loadTestJobs.js` | Done |
+| **Phase 1** | **Unified `Ultra Live` Branding** — Replaced all legacy branding strings across UI, metadata, docs, installer, and load-test runner. | `front/src/app/layout.js`, `load-test/runner.js`, `backend/src/services/loadTestJobs.js` | Done |
 | **Phase 2** | **Multi-Tenant SaaS Plans & Studio Gating** — Added `Organization.plan` (`maxStudents`, `maxConcurrentWebcams`, `maxClasses`, `maxConcurrentUsers`, `allowStudioMode`, `allowRecording`, `expiresAt`) and `Class.studioEnabled`. Enforced server-side on student/class creation, webcam grants, mode switch, and OBS ingress. | `models/Organization.js`, `models/Class.js`, `utils/orgPlan.js`, `routes/organization.routes.js`, `components/organization-management.jsx`, `components/meeting/mode-switch.jsx` | Done |
 | **Phase 3** | **Organization Panel & Per-Class Roles** — Per-class operator assignment (`adminIds`), permanent presenters (`presenterUserIds`), student editing (name, phone, password reset), bulk group enrollment, strict tenant isolation. | `routes/organization-management.routes.js`, `utils/streamTarget.js`, `routes/phase2.routes.js`, `components/organization-workspace.jsx` | Done |
 | **Phase 4** | **Unified 2-Mode Class Access & Guest Entry** — Consolidated fragmented access fields into 2 clean modes: *Members Only* vs *Guest Open* (display name required, optional mandatory mobile `09xxxxxxxxx` stored privately in DB, optional guest self-rename toggle). Synced Main Admin Panel with Desktop & Studio in-room AccessPanel. | `routes/session.routes.js`, `routes/admin.routes.js`, `app/channel/[username]/page.js`, `components/meeting/rail.jsx`, `components/management-panel.jsx` | Done |

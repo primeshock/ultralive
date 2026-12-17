@@ -145,8 +145,8 @@ function validate(args, profile) {
   const isLocal = ['localhost', '127.0.0.1', '::1'].includes(base.hostname);
   if (!isLocal && !args.targetProduction) throw new Error('Non-local targets require explicit --target-production.');
   if (number(args.rampPerSecond, 0) <= 0) throw new Error('--ramp-per-second must be greater than zero.');
-  const envAuthCookie = process.env.ULTRALIVE_LOADTEST_AUTH_COOKIE || process.env.KOOSHA_LOADTEST_AUTH_COOKIE;
-  const envPassword = process.env.ULTRALIVE_LOADTEST_PASSWORD || process.env.KOOSHA_LOADTEST_PASSWORD;
+  const envAuthCookie = process.env.ULTRALIVE_LOADTEST_AUTH_COOKIE;
+  const envPassword = process.env.ULTRALIVE_LOADTEST_PASSWORD;
   const hasAuthCookie = args.authCookie || envAuthCookie;
   if (!args.channel || (!hasAuthCookie && (!args.username || !(args.password || envPassword)))) throw new Error('--channel and authentication credentials are required.');
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ultra Live — automatic installer (Ubuntu 22.04+/Debian 12+, run as root).
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/koosha-live-v2/install.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/ultralive/install.sh)
 #
 # First run: creates a NEW empty database. Re-run: keeps your data and updates in place
 # (use --fresh to start over; move data between servers with the owner panel's Backup / Restore).
@@ -9,7 +9,7 @@
 #   --domain example.com    serve over this domain (Let's Encrypt certificate)
 #   --email you@mail.com    contact e-mail for Let's Encrypt
 #   --owner-user NAME  --owner-pass PASS
-#   --branch NAME           git branch to install (default: koosha-live-v2)
+#   --branch NAME           git branch to install (default: ultralive)
 #   --fresh                 wipe the existing install (a backup is taken first) and start clean
 #   --no-ufw                skip UFW firewall configuration (for cloud firewalls)
 #   --skip-egress           do not start LiveKit Egress recording container (saves RAM on 1-vCPU VPS)
@@ -18,7 +18,7 @@
 set -Eeuo pipefail
 
 REPO_URL="${ULTRALIVE_REPO:-https://github.com/primeshock/ultralive.git}"
-BRANCH="koosha-live-v2"
+BRANCH="ultralive"
 APP_DIR="/opt/unlimited-stream"
 LIVEKIT_DIR="/opt/livekit"
 NODE_MAJOR=22

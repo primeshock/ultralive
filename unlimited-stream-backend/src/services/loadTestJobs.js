@@ -81,7 +81,7 @@ async function startJob({ profile, channel, duration, rampPerSecond, authCookie,
   const args = ['--profile', String(profile), '--channel', teacher.username, '--base-url', baseUrl, '--test-id', testId, '--output-dir', RESULTS_DIR, '--duration', String(safeDuration), '--ramp-per-second', String(safeRamp)];
   if (selected.users >= 100) args.push('--allow-large');
   if (!['localhost', '127.0.0.1', '::1'].includes(new URL(baseUrl).hostname)) args.push('--target-production');
-  const child = spawn(process.execPath, [RUNNER_PATH, ...args], { cwd: path.resolve(__dirname, '../../../load-test'), env: { ...process.env, ULTRALIVE_LOADTEST_AUTH_COOKIE: authCookie || '', KOOSHA_LOADTEST_AUTH_COOKIE: authCookie || '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [RUNNER_PATH, ...args], { cwd: path.resolve(__dirname, '../../../load-test'), env: { ...process.env, ULTRALIVE_LOADTEST_AUTH_COOKIE: authCookie || '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const job = { process: child, closed: false, output: [], errorOutput: [] };
   child.on('error', (err) => { job.errorOutput.push(String(err.message)); });
   jobs.set(testId, job);
