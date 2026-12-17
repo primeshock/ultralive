@@ -4,6 +4,35 @@ Multi-tenant SaaS virtual classroom & live streaming platform (Skyroom / Alocom 
 
 ---
 
+## Quick Install (Fresh Ubuntu 22.04+ / Debian 12+ Server)
+
+Run as `root` on any fresh VPS to install Node.js 22, MongoDB 7, Docker + LiveKit SFU/Ingress/Egress, Nginx, Let's Encrypt SSL, PM2, and the `ultralive` CLI automatically:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/koosha-live-v2/install.sh)
+```
+
+### Non-Interactive / Custom Options
+```bash
+# Install directly with a domain & Let's Encrypt SSL
+bash <(curl -fsSL https://raw.githubusercontent.com/primeshock/ultralive/koosha-live-v2/install.sh) \
+  --domain example.com --email admin@example.com
+
+# Useful flags:
+#   --domain example.com    Configure domain + automatic Let's Encrypt SSL
+#   --email you@mail.com    Let's Encrypt contact e-mail
+#   --owner-user NAME       Initial master owner username (default: admin)
+#   --owner-pass PASS       Initial master owner password (min 8 chars)
+#   --no-ufw                Skip UFW firewall setup (for cloud firewalls)
+#   --skip-egress           Skip LiveKit Egress container (saves RAM on 1-vCPU VPS)
+#   --fresh                 Backup existing DB, wipe, and perform a clean install
+#   --yes                   Non-interactive mode (uses defaults / generates password)
+```
+
+> **Note:** Re-running the installer on an existing Ultra Live server preserves your database and updates in place. Custom Nginx routes placed in `/etc/nginx/ultralive-custom/*.conf` are automatically preserved across `ultralive domain` and `ultralive ssl`.
+
+---
+
 ## 1. Architecture & Stack
 
 | Layer | Technology | Path |
@@ -32,17 +61,14 @@ Multi-tenant SaaS virtual classroom & live streaming platform (Skyroom / Alocom 
 | **Phase 6** | **Global "Allow All Microphones" & Presenter Fixes** — Adobe Connect-style room-wide mic toggle synced across existing & joining users; presenters retain mic/cam/screen rights across refreshes/reconnects; fixed mic-only acquisition when camera is unavailable. | `services/livekit.js`, `routes/livekit.routes.js`, `routes/meeting.routes.js`, `components/meeting/meeting-room.jsx` | Done |
 | **Phase 7** | **Polls Above Chat & Staff Voting** — Pinned collapsible poll/quiz card above chat for all roles in Desktop & Studio rooms; enabled other admins/staff to vote (`staff:<userId>`) while viewing live stats. | `routes/poll.routes.js`, `components/meeting/class-poll.jsx`, `meeting-room.jsx`, `studio-room.jsx` | Done |
 | **Phase 8** | **Competitive Classroom Features** — Room Lock (`roomLocked`), one-click Mute All, single-device enforcement for org students, `maxConcurrentUsers` cap, multi-user whiteboard grant (`boardWriters`), FIFO numbered hand-raise queue (`#1, #2...`), quick reactions (`👏 👍 ❤️ ❓`), and optional in-class Mic/Cam Test modal. | `routes/meeting.routes.js`, `routes/livekit.routes.js`, `components/meeting/device-test-modal.jsx`, `room-header.jsx`, `panels.jsx` | Done |
-| **Scale & Admin Redesign** | **High-Scale Prep, Tests & `framed-sheet` Admin UI** — Mongo pool (`maxPoolSize: 50`), `/api/classes/overview` aggregate, redesigned Admin & Server Console using `tasteskill v2` (`framed-sheet`), fixed Load Testing channel bug (`slug`), added `npm test` backend unit suite (6/6 passing), hardened one-click `update.sh`, added `ultralive reset-username` CLI. | `config/db.js`, `tests/unit.test.js`, `app/globals.css`, `components/management-panel.jsx`, `deploy/ultralive`, `update.sh`, `routes/system.routes.js` | Done |
+| **Scale & Admin Redesign** | **High-Scale Prep, Tests & `framed-sheet` Admin UI** — Mongo pool (`maxPoolSize: 50`), `/api/classes/overview` aggregate, redesigned Admin & Server Console using `tasteskill v2` (`framed-sheet`), fixed Load Testing channel bug (`slug`), added `npm test` backend unit suite (9/9 passing), hardened one-click `update.sh`, added `ultralive reset-username` CLI. | `config/db.js`, `tests/unit.test.js`, `app/globals.css`, `components/management-panel.jsx`, `deploy/ultralive`, `update.sh`, `routes/system.routes.js` | Done |
+| **Phase 8.5** | **UI Cohesion, Diagnostics, Network Popover, Chat Reactions & Noise Cancellation** — Distinct Diagnostics icon & modal, clickable Ping/Jitter/Packet-Loss popover, Instagram-style chat reaction bubble with admin toggle, built-in Noise Suppression / Echo Cancellation / Auto-Gain, IP-based moderation ban & People-tab moderation drawer, non-mirrored camera, speaker output mute toggle, visible participant count pill. | `meeting-room.jsx`, `room-header.jsx`, `panels.jsx`, `tiles.jsx`, `device-test-modal.jsx`, `moderation.js` | Done |
+| **Stability & Deep Debugging** | **7-Issue Stability & Feature Pass** — Fixed Guest Access auth/caching/HTTPS cookie bug, eliminated blocking middleware & SSR `/api/site` latency, Socket.IO & LiveKit reconnection hardening, server-authoritative 30-min empty-room lifecycle (`classLifecycle.js`, class stays open when admin leaves), screen-share system/tab audio + autoplay unlock, inline whiteboard text box (no `window.prompt`), separate Pointer vs Select/Move/Resize tool with 4-corner handles, and admin-controlled multi-device support with race-safe auto-numbering (`Guest`, `Guest 2`, ...). | `classLifecycle.js`, `multiDevice.js`, `annotated-surface.jsx`, `board-store.js`, `use-room.js`, `middleware.js`, `layout.js`, `livekit.routes.js`, `session.routes.js` | Done |
+| **RBAC, Timer & Installer** | **Unified RBAC, Classroom-First Personnel UI, Timer & Multi-Server Installer** — Single-source-of-truth `rbac.js` isolating Classroom Admins (`ADMIN_L2`) & Presenters (`PRESENTER`) strictly per classroom across HTTP, Socket.IO, and LiveKit; 2-step Classroom-First Personnel UI separated from System Admins (`ORGANIZATION_OWNER` / `ADMIN_L1`); server-authoritative `classStartedAt` timer; browser-synced fullscreen toggle; hardened `install.sh` + `/etc/nginx/ultralive-custom/*.conf`. | `utils/rbac.js`, `organization-management.routes.js`, `organization-workspace.jsx`, `room-header.jsx`, `stage.jsx`, `install.sh`, `deploy/ssl-lib.sh` | Done |
 
 ---
 
 ## 3. Remaining Roadmap (Next Phases)
-
-### Phase 8.5 — Classroom UI Cohesion, Diagnostics, Network Popover, Chat Reactions & Noise Cancellation
-- **Diagnostics Icon & Bottom Toolbar Placement:** Replace settings-like icon with a distinct Diagnostics icon (`AudioWaveform`/`Stethoscope`), move button from top header to the bottom control bar, and align modal styling with the classroom's `room-float` glass design.
-- **High-Sensitivity Audio Test & Built-in Noise Cancellation:** Amplified non-linear mic level meter + toggleable **Noise Suppression**, **Echo Cancellation**, and **Voice Enhancement (Auto-Gain)** applied to LiveKit microphone capture.
-- **Clickable Connection Quality Popover:** Clicking the green signal bars in `RoomHeader` (both Desktop & Studio) displays live **Ping (RTT)**, **Jitter**, **Packet Loss**, and bitrate telemetry.
-- **Instagram-Style Chat Reaction Bubble + Admin Toggle:** Move reactions out of the stage toolbar into a hover/click bubble beside the chat input, with an admin `reactionsEnabled` toggle in Class Settings.
 
 ### Phase 9 — Server & Admin Security Hardening (Isolated Admin Access)
 - **Decouple Admin Portal from Public Site:** Move admin/owner login off the main public domain/routes (e.g., dedicated subdomain or secret path + IP allowlist / Nginx basic auth / optional 2FA TOTP) so admin panels are never discoverable from the public marketing site.
@@ -66,10 +92,10 @@ unlimited-stream-backend/
   src/config/db.js               MongoDB connection pool (maxPoolSize: 50)
   src/models/                    Organization, Class, User, Student, StudentGroup, ClassEnrollment, RoomSession, LiveSession, Attendance, Poll, Recording, SiteSettings
   src/routes/                    organization, organization-management, phase2, admin, session, meeting, livekit, poll, pollVote, system, master, auth
-  src/services/                  livekit.js, chat.js, moderation.js, backup.js, loadTestJobs.js
-  src/utils/                     orgPlan.js, clientIp.js, participantMeta.js, streamTarget.js, classAccess.js, joinToken.js
+  src/services/                  livekit.js, chat.js, moderation.js, classLifecycle.js, backup.js, loadTestJobs.js
+  src/utils/                     rbac.js, multiDevice.js, orgPlan.js, clientIp.js, participantMeta.js, streamTarget.js, classAccess.js, joinToken.js
   scripts/                       seed-owner.js, reset-owner-username.js, backup.js, restore.js
-  tests/                         unit.test.js (npm test), moderation.integration.js (npm run test:integration)
+  tests/                         unit.test.js (npm test — 9/9), moderation.integration.js (npm run test:integration)
 unlimited-stream-front/
   src/app/                       admin/, channel/[username]/, monitor/[token]/, login/, student/, layout.js, globals.css
   src/components/                management-panel.jsx, organization-management.jsx, organization-workspace.jsx, system-panel.jsx
