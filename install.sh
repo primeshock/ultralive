@@ -25,8 +25,26 @@ LIVEKIT_DIR="/opt/livekit"
 NODE_MAJOR=22
 DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_EGRESS="false"; LOCAL_SRC=""
 
-c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
-log()  { echo; echo "${c_ok}▶ $*${c_off}"; }
+c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_cyan=$'\e[36m'; c_blue=$'\e[34m'; c_mag=$'\e[35m'; c_b=$'\e[1m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
+INSTALL_STARTED_AT="$(date +%s)"
+step_bar() {
+  local cur="$1" total="$2" title="$3"
+  local pct=$(( cur * 100 / total ))
+  local filled=$(( pct / 5 ))
+  local empty=$(( 20 - filled ))
+  local bar_f="" bar_e=""
+  (( filled > 0 )) && bar_f="$(printf '█%.0s' $(seq 1 "$filled"))"
+  (( empty > 0 )) && bar_e="$(printf '░%.0s' $(seq 1 "$empty"))"
+  local elapsed=$(( $(date +%s) - INSTALL_STARTED_AT ))
+  echo
+  printf '%s%s[%s%s%s%s]%s %s%3d%%%s  %s(%d/%d)%s  %s%s%s  %s(%ds)%s\n' \
+    "$c_b" "$c_cyan" "$c_ok" "$bar_f" "$c_dim" "$bar_e" "$c_off" \
+    "$c_b" "$pct" "$c_off" \
+    "$c_cyan" "$cur" "$total" "$c_off" \
+    "$c_b" "$title" "$c_off" \
+    "$c_dim" "$elapsed" "$c_off"
+}
+log()  { echo; echo "${c_ok}${c_b}▶ $*${c_off}"; }
 warn() { echo "${c_warn}⚠ $*${c_off}"; }
 die()  { echo "${c_err}✖ $*${c_off}" >&2; exit 1; }
 trap 'die "Install stopped at line $LINENO. Log: /var/log/ultralive-install.log"' ERR
@@ -82,13 +100,19 @@ ensure_swap() {
 apt_retry() { for i in 1 2 3; do DEBIAN_FRONTEND=noninteractive apt-get "$@" && return 0; sleep 4; done; return 1; }
 
 # ---------------------------------------------------------------------------
-echo "${c_ok}"
+clear 2>/dev/null || true
+echo "${c_cyan}${c_b}"
 cat <<'BANNER'
-  ╔══════════════════════════════════════════════╗
-  ║          Ultra Live — Auto Installer          ║
-  ╚══════════════════════════════════════════════╝
+  ██╗   ██╗██╗  ████████╗██████╗  █████╗     ██╗     ██╗██╗   ██╗███████╗
+  ██║   ██║██║  ╚══██╔══╝██╔══██╗██╔══██╗    ██║     ██║██║   ██║██╔════╝
+  ██║   ██║██║     ██║   ██████╔╝███████║    ██║     ██║██║   ██║█████╗  
+  ██║   ██║██║     ██║   ██╔══██╗██╔══██║    ██║     ██║╚██╗ ██╔╝██╔══╝  
+  ╚██████╔╝███████╗██║   ██║  ██║██║  ██║    ███████╗██║ ╚████╔╝ ███████╗
+   ╚═════╝ ╚══════╝╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝    ╚══════╝╚═╝  ╚═══╝  ╚══════╝
 BANNER
-echo "${c_off}"
+echo "${c_off}  ${c_b}${c_mag}Ultra Live${c_off} ${c_dim}— Interactive Classroom & Streaming Platform Auto Installer${c_off}"
+echo "  ${c_dim}────────────────────────────────────────────────────────────────────────${c_off}"
+echo
 
 PUBLIC_IP="$(curl -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -fsS --max-time 6 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')"
 [[ -n "$PUBLIC_IP" ]] || die "Could not detect the server's public IP."
@@ -137,16 +161,26 @@ HOST="${DOMAIN:-$PUBLIC_IP}"
 fi
 
 # ---------------------------------------------------------------------------
+echo
+echo "  ${c_cyan}${c_b}Install Summary${c_off}"
+echo "  ${c_dim}──────────────────────────────────────────────${c_off}"
+echo "  ${c_dim}Server IP:${c_off}   ${c_b}${PUBLIC_IP}${c_off}"
+echo "  ${c_dim}Host:${c_off}        ${c_b}https://${HOST}${c_off}"
+echo "  ${c_dim}Mode:${c_off}        ${c_ok}${MODE}${c_off}  ${c_dim}(branch: ${BRANCH})${c_off}"
+echo "  ${c_dim}Firewall:${c_off}    $( [[ "$NO_UFW" == "true" ]] && echo "${c_warn}skipped (--no-ufw)${c_off}" || echo "${c_ok}auto UFW${c_off}" )"
+echo "  ${c_dim}Recording:${c_off}   $( [[ "$SKIP_EGRESS" == "true" ]] && echo "${c_warn}disabled (--skip-egress)${c_off}" || echo "${c_ok}LiveKit Egress enabled${c_off}" )"
+echo "  ${c_dim}──────────────────────────────────────────────${c_off}"
+
 ensure_swap
-log "1/9 Base packages"
+step_bar 1 9 "Base packages (curl, git, nginx, ffmpeg, ufw)"
 apt_retry update -qq
 apt_retry install -y -qq curl git ca-certificates gnupg ufw openssl nginx ffmpeg snapd tar >/dev/null
 
-log "2/9 Docker"
+step_bar 2 9 "Docker Engine & Compose"
 if ! command -v docker >/dev/null 2>&1; then curl -fsSL https://get.docker.com | sh; fi
 systemctl enable --now docker >/dev/null 2>&1 || true
 
-log "3/9 Node.js ${NODE_MAJOR} and pm2"
+step_bar 3 9 "Node.js ${NODE_MAJOR} & PM2"
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | tr -dc '0-9.' | cut -d. -f1)" -lt 20 ]]; then
   curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - >/dev/null
   apt_retry install -y -qq nodejs >/dev/null
@@ -154,7 +188,7 @@ fi
 command -v pm2 >/dev/null 2>&1 || npm install -g pm2 >/dev/null
 
 # ---------------------------------------------------------------------------
-log "4/9 Application source (${BRANCH})"
+step_bar 4 9 "Application source (${LOCAL_SRC:-$BRANCH})"
 fresh_cleanup() {
   local stamp; stamp="$(date +%Y%m%d-%H%M%S)"
   if [[ -f "$ENV_FILE" ]]; then
@@ -188,7 +222,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-log "5/9 MongoDB database"
+step_bar 5 9 "MongoDB 7 database"
 if [[ "$MODE" == "keep" ]]; then
   docker start ultralive-mongo >/dev/null 2>&1 || true
   echo "Keeping the existing database."
@@ -196,6 +230,8 @@ else
   MONGO_USER="ul_$(openssl rand -hex 4)"; MONGO_PASS="$(openssl rand -hex 16)"; MONGO_DB="ultralive"
   MONGO_VOLUME="ultralive-mongo-$(date +%s)"
   docker volume create "$MONGO_VOLUME" >/dev/null
+  echo "${c_dim}Pulling mongo:7 image (progress shown below)...${c_off}"
+  docker pull mongo:7
   docker run -d --name ultralive-mongo --restart unless-stopped -p 127.0.0.1:27017:27017 \
     -e MONGO_INITDB_ROOT_USERNAME="$MONGO_USER" -e MONGO_INITDB_ROOT_PASSWORD="$MONGO_PASS" \
     -v "${MONGO_VOLUME}:/data/db" mongo:7 --bind_ip_all >/dev/null
@@ -205,7 +241,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-log "6/9 LiveKit (interactive rooms + OBS ingest + recording)"
+step_bar 6 9 "LiveKit SFU, Redis & Ingress"
 mkdir -p "$LIVEKIT_DIR"
 # pipefail + missing files on first install would trip the ERR trap, hence the trailing || true
 CONFIG_HASH_BEFORE="$(cat "$LIVEKIT_DIR"/*.yaml "$LIVEKIT_DIR"/docker-compose.yml 2>/dev/null | md5sum | cut -d" " -f1)" || true
@@ -306,7 +342,7 @@ fi
 docker image prune -f >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
-log "7/9 Configuration and build"
+step_bar 7 9 "Environment config, npm install & Next.js build"
 SCHEME="https"
 if [[ "$MODE" == "fresh" ]]; then
 JWT_SECRET="$(openssl rand -hex 32)"; WP_SECRET="$(openssl rand -hex 32)"; ROOM_SECRET="$(openssl rand -hex 32)"
@@ -362,7 +398,7 @@ pm2 startOrReload "$APP_DIR/ecosystem.config.js" --update-env && pm2 save >/dev/
 env PATH="$PATH" pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
-log "8/9 Nginx and SSL"
+step_bar 8 9 "Nginx reverse proxy, Firewall & SSL"
 # shellcheck source=deploy/ssl-lib.sh
 source "$APP_DIR/deploy/ssl-lib.sh"
 mkdir -p "$UL_WEBROOT"
@@ -405,7 +441,7 @@ chmod +x "$APP_DIR/deploy/ultralive"
 ln -sf "$APP_DIR/deploy/ultralive" /usr/local/bin/ultralive
 
 # ---------------------------------------------------------------------------
-log "9/9 Final checks"
+step_bar 9 9 "Final health checks & verification"
 HEALTH="FAILED (check: pm2 logs)"
 for _ in $(seq 1 10); do
   if curl -ksf --max-time 4 "https://127.0.0.1/api/health" -H "Host: ${HOST}" >/dev/null 2>&1; then

@@ -19,7 +19,7 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 APP_DIR="$(dirname "$(dirname "$SELF")")"
 BACKEND="$APP_DIR/unlimited-stream-backend"; FRONT="$APP_DIR/unlimited-stream-front"
 ENV_FILE="$BACKEND/.env"; LIVEKIT_DIR="/opt/livekit"
-c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_b=$'\e[1m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
+c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_cyan=$'\e[36m'; c_blue=$'\e[34m'; c_mag=$'\e[35m'; c_b=$'\e[1m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 ok()   { echo "${c_ok}✔ $*${c_off}"; }
 warn() { echo "${c_warn}⚠ $*${c_off}"; }
 die()  { echo "${c_err}✖ $*${c_off}" >&2; exit 1; }
@@ -210,24 +210,49 @@ cmd_doctor() {
   [[ $bad -eq 0 ]] && ok "No blocking problems found." || warn "Fixed what could be fixed — reload the class page and test again."
 }
 
+print_banner() {
+  local host ver
+  host="$(current_host)"
+  ver="$(git -C "$APP_DIR" log -1 --format='%h' 2>/dev/null || echo 'local')"
+  echo
+  echo "${c_cyan}${c_b}"
+  cat <<'BANNER'
+  ██╗   ██╗██╗  ████████╗██████╗  █████╗     ██╗     ██╗██╗   ██╗███████╗
+  ██║   ██║██║  ╚══██╔══╝██╔══██╗██╔══██╗    ██║     ██║██║   ██║██╔════╝
+  ██║   ██║██║     ██║   ██████╔╝███████║    ██║     ██║██║   ██║█████╗  
+  ██║   ██║██║     ██║   ██╔══██╗██╔══██║    ██║     ██║╚██╗ ██╔╝██╔══╝  
+  ╚██████╔╝███████╗██║   ██║  ██║██║  ██║    ███████╗██║ ╚████╔╝ ███████╗
+   ╚═════╝ ╚══════╝╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝    ╚══════╝╚═╝  ╚═══╝  ╚══════╝
+BANNER
+  echo "${c_off}  ${c_b}Server CLI${c_off}  ${c_dim}│${c_off}  ${c_ok}https://${host}${c_off}  ${c_dim}│${c_off}  ${c_mag}rev: ${ver}${c_off}"
+  echo "  ${c_dim}────────────────────────────────────────────────────────────────────────${c_off}"
+}
+
 menu() {
   while true; do
-    echo; echo "${c_b}Ultra Live — $(current_host)${c_off}"
-    cat <<'M'
-  1) Status & server resources
-  2) Logs
-  3) Update to the latest version
-  4) Set domain + SSL
-  5) Renew / retry SSL certificate
-  6) Restart services
-  7) Backup
-  8) Reset owner password
-  u) Reset owner username
-  9) Deep health check (doctor)
-  t) Tune for large classes
-  0) Exit
-M
-    case "$(ask 'Choose: ' 0)" in
+    print_banner
+    echo
+    echo "  ${c_cyan}${c_b}▸ Monitoring & Diagnostics${c_off}"
+    echo "    ${c_b}${c_ok}1)${c_off} Status & Server Resources     ${c_dim}CPU, RAM, disk, PM2, Docker, SSL${c_off}"
+    echo "    ${c_b}${c_ok}2)${c_off} Live Logs                     ${c_dim}backend, frontend, livekit, nginx${c_off}"
+    echo "    ${c_b}${c_ok}9)${c_off} Deep Health Check (Doctor)    ${c_dim}verify LiveKit keys, WSS, limits${c_off}"
+    echo
+    echo "  ${c_blue}${c_b}▸ Deployment & Performance${c_off}"
+    echo "    ${c_b}${c_cyan}3)${c_off} Update to Latest Version      ${c_dim}zero-downtime build & auto-rollback${c_off}"
+    echo "    ${c_b}${c_cyan}6)${c_off} Restart All Services          ${c_dim}reload PM2 + restart LiveKit${c_off}"
+    echo "    ${c_b}${c_cyan}t)${c_off} Tune for Large Classes        ${c_dim}ulimit 65535 & nginx 8192 workers${c_off}"
+    echo
+    echo "  ${c_mag}${c_b}▸ Domain, SSL & Access${c_off}"
+    echo "    ${c_b}${c_mag}4)${c_off} Set Domain + Auto SSL         ${c_dim}configure domain & Let's Encrypt${c_off}"
+    echo "    ${c_b}${c_mag}5)${c_off} Renew / Retry SSL Certificate ${c_dim}issue or renew TLS cert${c_off}"
+    echo "    ${c_b}${c_mag}8)${c_off} Reset Owner Password          ${c_dim}change master admin password${c_off}"
+    echo "    ${c_b}${c_mag}u)${c_off} Reset Owner Username          ${c_dim}change master admin username${c_off}"
+    echo
+    echo "  ${c_warn}${c_b}▸ Backup & Exit${c_off}"
+    echo "    ${c_b}${c_warn}7)${c_off} Create Full Backup            ${c_dim}MongoDB + media → /root/ultralive-backups${c_off}"
+    echo "    ${c_b}${c_err}0)${c_off} Exit"
+    echo
+    case "$(ask "  ${c_b}${c_cyan}Choose an option [0]:${c_off} " 0)" in
       1) cmd_status ;; 2) cmd_logs ;; 3) cmd_update ;; 4) cmd_domain ;; 5) cmd_ssl ;;
       6) cmd_restart all ;; 7) cmd_backup ;; 8) cmd_reset_owner ;; u|U) cmd_reset_username ;; 9) cmd_doctor ;; t|T) cmd_tune ;; 0|q|"") exit 0 ;; *) warn "Unknown choice" ;;
     esac
