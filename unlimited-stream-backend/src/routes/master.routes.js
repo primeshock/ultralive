@@ -21,7 +21,7 @@ const { allocateClassUsername, normalizeDisplayName, normalizeStreamTitle } = re
 const { normalizeLivekitSettings, withLivekitSettings } = require('../utils/livekitSettings');
 const { publicBaseUrl } = require('../config/env');
 const { ensureIngress } = require('../services/livekit');
-const { telemetryHistory } = require('../services/telemetry');
+const { telemetryHistory, trafficSummary, resetTrafficTotals } = require('../services/telemetry');
 const { PROFILES, listResults, getJob, startJob, stopJob } = require('../services/loadTestJobs');
 const { deleteClassArchitecture } = require('../utils/phase2Data');
 
@@ -361,7 +361,13 @@ router.get('/telemetry', async (_req, res) => {
   const requestedLimit = Number(_req.query.limit);
   const history = await telemetryHistory(Number.isFinite(requestedLimit) ? requestedLimit : 360);
   const latest = history.at(-1) || null;
-  res.json({ current: latest, latest, history });
+  const traffic = await trafficSummary(latest);
+  res.json({ current: latest, latest, history, traffic });
+});
+
+router.post('/telemetry/reset-traffic', async (_req, res) => {
+  const traffic = await resetTrafficTotals();
+  res.json({ ok: true, traffic });
 });
 
 router.get('/load-tests/profiles', (_req, res) => res.json(PROFILES));

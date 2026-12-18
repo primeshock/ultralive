@@ -111,6 +111,7 @@ export const api = {
   removeBackground: () => apiFetch("/api/master/appearance/background", { method: "DELETE" }),
   systemStats: () => apiFetch("/api/master/system-stats"),
   telemetry: (limit = 360) => apiFetch(`/api/master/telemetry?limit=${encodeURIComponent(limit)}`),
+  resetTraffic: () => apiFetch("/api/master/telemetry/reset-traffic", { method: "POST" }),
   loadTestProfiles: () => apiFetch("/api/master/load-tests/profiles"),
   loadTests: () => apiFetch("/api/master/load-tests"),
   loadTest: (testId) => apiFetch(`/api/master/load-tests/${encodeURIComponent(testId)}`),

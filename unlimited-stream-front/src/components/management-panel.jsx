@@ -436,6 +436,200 @@ function RingMetric({ label, value, detail, percent, color }) {
   return <Card><CardContent className="flex items-center gap-4 p-5"><div className="relative grid size-20 shrink-0 place-items-center rounded-full" style={{ background: `conic-gradient(${color} ${safePercent}%, color-mix(in oklab, var(--muted) 80%, transparent) 0)` }}><div className="grid size-14 place-items-center rounded-full bg-card text-sm font-bold">{value}</div></div><div className="min-w-0"><p className="text-sm font-medium">{label}</p><p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p></div></CardContent></Card>;
 }
 
+function formatBytes(bytes) {
+  const b = Math.max(0, Number(bytes) || 0);
+  if (b >= 1024 ** 4) return `${(b / (1024 ** 4)).toFixed(2)} ترابایت`;
+  if (b >= 1024 ** 3) return `${(b / (1024 ** 3)).toFixed(2)} گیگابایت`;
+  if (b >= 1024 ** 2) return `${(b / (1024 ** 2)).toFixed(1)} مگابایت`;
+  if (b >= 1024) return `${(b / 1024).toFixed(1)} کیلوبایت`;
+  return `${Math.round(b)} بایت`;
+}
+
+function formatMbps(bytesPerSec) {
+  const b = Math.max(0, Number(bytesPerSec) || 0);
+  return `${((b * 8) / 1_000_000).toFixed(2)} Mbps`;
+}
+
+function TrafficAnalyticsSection({ traffic, onReset }) {
+  const [classesPerDay, setClassesPerDay] = useState(4);
+  const [hoursPerClass, setHoursPerClass] = useState(1.5);
+  const [studentsPerClass, setStudentsPerClass] = useState(50);
+  const [activeCams, setActiveCams] = useState(1);
+  const [withScreenShare, setWithScreenShare] = useState(true);
+  const [pricePerGb, setPricePerGb] = useState(3000);
+  const [resetting, setResetting] = useState(false);
+
+  // Realistic WebRTC SFU bitrate model (server RX + TX):
+  // - Audio (Opus): ~48 kbps per speaker -> broadcast to N students
+  // - Webcam (adaptive simulcast avg ~450 kbps): 1 RX + N TX
+  // - Screen share (15fps slides/board avg ~600 kbps): 1 RX + N TX
+  const audioKbps = 48;
+  const camKbps = Math.max(0, Number(activeCams) || 0) * 450;
+  const screenKbps = withScreenShare ? 600 : 0;
+  const perViewerDownKbps = audioKbps + camKbps + screenKbps; // server TX per student
+  const totalClassKbps = perViewerDownKbps * (Math.max(1, Number(studentsPerClass) || 1) + 1); // RX + TX
+  const gbPerClassHour = (totalClassKbps * 3600) / (8 * 1024 * 1024);
+  const gbPerDay = gbPerClassHour * Math.max(0, Number(classesPerDay) || 0) * Math.max(0, Number(hoursPerClass) || 0);
+  const gbPerMonth = gbPerDay * 30;
+  const monthlyCostToman = Math.round(gbPerMonth * Math.max(0, Number(pricePerGb) || 0));
+
+  async function handleReset() {
+    if (!window.confirm("شمارنده کل ترافیک (All-Time) صفر شود؟ آمار روزانه حفظ می‌شود.")) return;
+    setResetting(true);
+    try { await onReset?.(); } finally { setResetting(false); }
+  }
+
+  const live = traffic?.live || {};
+  const today = traffic?.today || {};
+  const month = traffic?.last30Days || {};
+  const allTime = traffic?.allTime || {};
+  const sinceBoot = traffic?.sinceBoot || {};
+  const daily = traffic?.daily || [];
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Wifi className="size-4 text-cyan-400" />
+              مصرف دقیق ترافیک سرور (آپلود، دانلود و مقیاس کلاس)
+            </CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              اندازه‌گیری مستقیم از کارت شبکه سرور (بدون احتساب ترافیک داخلی Docker) با ذخیره دائمی در دیتابیس
+            </p>
+          </div>
+          <Button type="button" size="sm" variant="outline" disabled={resetting} onClick={() => void handleReset()}>
+            {resetting ? "..." : "ریست شمارنده دوره"}
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Stat
+              label="مصرف لحظه‌ای (کل)"
+              value={formatMbps(live.totalBytesPerSec)}
+              detail={`دانلود: ${formatRate(live.rxBytesPerSec)} · آپلود: ${formatRate(live.txBytesPerSec)}`}
+            />
+            <Stat
+              label="مصرف امروز"
+              value={formatBytes(today.totalBytes)}
+              detail={`دانلود: ${formatBytes(today.rxBytes)} · آپلود: ${formatBytes(today.txBytes)}`}
+            />
+            <Stat
+              label="مصرف ۳۰ روز اخیر"
+              value={formatBytes(month.totalBytes)}
+              detail={`دانلود: ${formatBytes(month.rxBytes)} · آپلود: ${formatBytes(month.txBytes)}`}
+            />
+            <Stat
+              label="کل دوره فعلی"
+              value={formatBytes(allTime.totalBytes)}
+              detail={`از ریبوت سرور: ${formatBytes(sinceBoot.totalBytes)}`}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-[var(--admin-border)] p-3 text-sm">
+              <p className="text-xs text-muted-foreground">مقیاس به ازای هر کاربر آنلاین (لحظه‌ای)</p>
+              <p className="mt-1 text-base font-semibold tabular-nums">
+                {live.activeParticipants > 0 ? `${formatRate(live.perUserBytesPerSec)} (${formatMbps(live.perUserBytesPerSec)})` : "بدون کاربر آنلاین"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {live.activeParticipants > 0 ? `معادل ${((live.perUserBytesPerSec * 3600) / (1024 * 1024)).toFixed(0)} مگابایت/ساعت به ازای هر نفر` : "هنگام برگزاری کلاس محاسبه می‌شود"}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--admin-border)] p-3 text-sm">
+              <p className="text-xs text-muted-foreground">مقیاس به ازای هر کلاس فعال (لحظه‌ای)</p>
+              <p className="mt-1 text-base font-semibold tabular-nums">
+                {live.activeRooms > 0 ? `${formatRate(live.perRoomBytesPerSec)} (${formatMbps(live.perRoomBytesPerSec)})` : "بدون کلاس فعال"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {live.activeRooms > 0 ? `معادل ${((live.perRoomBytesPerSec * 3600) / (1024 ** 3)).toFixed(2)} گیگابایت/ساعت به ازای هر کلاس` : "هنگام برگزاری کلاس محاسبه می‌شود"}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--admin-border)] p-3 text-sm">
+              <p className="text-xs text-muted-foreground">سرعت مصرف ساعتی با بار فعلی</p>
+              <p className="mt-1 text-base font-semibold tabular-nums">{Number(live.projectedGbPerHour || 0).toFixed(2)} گیگابایت / ساعت</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">پیک امروز: {today.peakParticipants || 0} کاربر در {today.peakRooms || 0} کلاس</p>
+            </div>
+          </div>
+
+          {/* Interactive Monthly Traffic & Cost Calculator */}
+          <div className="space-y-3 rounded-xl border border-[var(--admin-border)] bg-muted/15 p-4">
+            <p className="text-sm font-semibold">ماشین‌حساب برآورد ترافیک و هزینه ماهانه (براساس مقیاس کلاس‌ها)</p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <div className="space-y-1">
+                <Label className="text-xs">تعداد کلاس در روز</Label>
+                <Input type="number" min="1" max="500" value={classesPerDay} onChange={(e) => setClassesPerDay(Number(e.target.value))} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">مدت هر کلاس (ساعت)</Label>
+                <Input type="number" min="0.5" max="12" step="0.5" value={hoursPerClass} onChange={(e) => setHoursPerClass(Number(e.target.value))} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">دانش‌آموز در هر کلاس</Label>
+                <Input type="number" min="1" max="2000" value={studentsPerClass} onChange={(e) => setStudentsPerClass(Number(e.target.value))} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">تعداد وبکم همزمان</Label>
+                <Input type="number" min="0" max="20" value={activeCams} onChange={(e) => setActiveCams(Number(e.target.value))} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">قیمت هر گیگ (تومان)</Label>
+                <Input type="number" min="0" step="100" value={pricePerGb} onChange={(e) => setPricePerGb(Number(e.target.value))} />
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 pt-5 text-xs">
+                <input type="checkbox" checked={withScreenShare} onChange={(e) => setWithScreenShare(e.target.checked)} />
+                اشتراک صفحه فعال
+              </label>
+            </div>
+            <div className="grid gap-3 pt-1 sm:grid-cols-3">
+              <div className="rounded-lg border bg-background/60 p-3">
+                <p className="text-xs text-muted-foreground">مصرف هر ۱ ساعت کلاس ({studentsPerClass} نفر)</p>
+                <p className="mt-1 text-base font-bold tabular-nums">{gbPerClassHour.toFixed(2)} گیگابایت</p>
+              </div>
+              <div className="rounded-lg border bg-background/60 p-3">
+                <p className="text-xs text-muted-foreground">برآورد ترافیک ماهانه (۳۰ روز)</p>
+                <p className="mt-1 text-base font-bold tabular-nums">
+                  {gbPerMonth >= 1024 ? `${(gbPerMonth / 1024).toFixed(2)} ترابایت` : `${gbPerMonth.toFixed(1)} گیگابایت`}
+                </p>
+              </div>
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+                <p className="text-xs text-muted-foreground">برآورد هزینه ماهانه ترافیک</p>
+                <p className="mt-1 text-base font-bold text-emerald-500 tabular-nums">
+                  {monthlyCostToman.toLocaleString("fa-IR")} تومان
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {daily.length > 0 && (
+            <div className="overflow-x-auto">
+              <p className="mb-2 text-xs font-medium text-muted-foreground">گزارش مصرف روزانه (۱۴ روز اخیر)</p>
+              <table className="admin-table">
+                <thead>
+                  <tr><th>تاریخ</th><th>دانلود (RX)</th><th>آپلود (TX)</th><th>مجموع</th><th>پیک کاربر</th><th>پیک کلاس</th></tr>
+                </thead>
+                <tbody>
+                  {daily.map((row) => (
+                    <tr key={row.date}>
+                      <td className="font-mono text-xs" dir="ltr">{row.date}</td>
+                      <td className="tabular-nums">{formatBytes(row.rxBytes)}</td>
+                      <td className="tabular-nums">{formatBytes(row.txBytes)}</td>
+                      <td className="font-semibold tabular-nums">{formatBytes(row.totalBytes)}</td>
+                      <td className="tabular-nums">{row.peakParticipants}</td>
+                      <td className="tabular-nums">{row.peakRooms}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function RingOwnerInfrastructure() {
   const [data, setData] = useState(null); const [error, setError] = useState("");
   async function load() { try { setData(await api.telemetry(720)); setError(""); } catch (err) { setError(err.message || "دریافت زیرساخت انجام نشد."); } }
@@ -465,6 +659,13 @@ function RingOwnerInfrastructure() {
             <Stat label="ترافیک شبکه (RX / TX)" value={formatRate(rx)} detail={`ارسال: ${formatRate(tx)}`} />
             <Stat label="ظرفیت آزاد سرور (Headroom)" value={`${headroom}%`} detail={`اتاق فعال: ${current.activeRooms ?? 0} · کاربر آنلاین: ${current.activeParticipants ?? 0}`} tone={headroom < 20 ? "negative" : "positive"} />
           </div>
+          <TrafficAnalyticsSection
+            traffic={data?.traffic}
+            onReset={async () => {
+              const res = await api.resetTraffic();
+              setData((cur) => (cur ? { ...cur, traffic: res.traffic } : cur));
+            }}
+          />
           <div className="grid gap-4 lg:grid-cols-2">
             <SystemChart history={history} field={(item) => item.cpu} label="روند مصرف CPU (%)" color="#1b6c80" />
             <SystemChart history={history} field={(item) => item.activeParticipants} label="کاربران همزمان LiveKit" color="#2f70bb" />
