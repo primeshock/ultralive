@@ -168,13 +168,14 @@ export function LiveChat({ channel, initialEnabled = true, compact = false, head
               <div key={i} className={`group flex items-start justify-between gap-2 rounded-lg bg-[color-mix(in_oklab,var(--s2)_55%,transparent)] transition-colors hover:bg-[var(--s2)] ${compact ? "px-2.5 py-1" : "px-3 py-1.5"}`}>
                 <div className="min-w-0">
                   {m.replyTo && findMessage(m.replyTo) && (
-                    <p className="mb-0.5 truncate border-r-2 border-[var(--accent)] pr-1.5 text-[12px] text-[var(--ink-3)]">
-                      پاسخ به {findMessage(m.replyTo).username}: {findMessage(m.replyTo).text}
+                    <p dir="rtl" className="mb-0.5 truncate border-r-2 border-[var(--accent)] pr-1.5 text-[12px] text-[var(--ink-3)]">
+                      پاسخ به <bdi>{findMessage(m.replyTo).username}</bdi>: <bdi dir="auto">{findMessage(m.replyTo).text}</bdi>
                     </p>
                   )}
-                  <p className={`wrap-break-word text-[var(--ink)] ${compact ? "text-[13px] leading-6" : "text-sm leading-6"}`}>
-                    <span className={`${compact ? "text-[12px]" : "text-[13px]"} font-medium ${m.externalUserId ? "text-[var(--ink-2)]" : "text-[var(--accent-ink)]"}`}>{m.username}<span className="text-[var(--ink-3)]">: </span></span>
-                    <MessageText text={m.text} />
+                  <p dir="rtl" className={`wrap-break-word text-right text-[var(--ink)] ${compact ? "text-[13px] leading-6" : "text-sm leading-6"}`}>
+                    <bdi className={`${compact ? "text-[12px]" : "text-[13px]"} font-medium ${m.externalUserId ? "text-[var(--ink-2)]" : "text-[var(--accent-ink)]"}`}>{m.username}</bdi>
+                    <span className="text-[var(--ink-3)]">:{" "}</span>
+                    <bdi dir="auto"><MessageText text={m.text} /></bdi>
                     {m.private && <span className="ms-1.5 rounded bg-[var(--accent-soft)] px-1 text-[11px] text-[var(--accent-ink)]">خصوصی</span>}
                   </p>
                 </div>
@@ -236,8 +237,8 @@ export function LiveChat({ channel, initialEnabled = true, compact = false, head
 
       {replyTarget && (
         <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] bg-[var(--s2)] px-3 py-1.5 text-[12px] text-[var(--ink-2)]">
-          <span className="truncate">
-            پاسخ به <b>{replyTarget.username}</b>: {replyTarget.text}
+          <span dir="rtl" className="truncate">
+            پاسخ به <b><bdi>{replyTarget.username}</bdi></b>: <bdi dir="auto">{replyTarget.text}</bdi>
           </span>
           <button type="button" onClick={() => setReplyTarget(null)} aria-label="لغو پاسخ">
             <X className="size-3.5" />

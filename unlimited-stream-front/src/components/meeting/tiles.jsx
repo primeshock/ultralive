@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { Mic, MicOff, Hand, Signal, VideoOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { FlipHorizontal2, Mic, MicOff, Hand, Signal, VideoOff } from "lucide-react";
 
 export function initials(name = "") {
   return (name.trim()[0] || "؟").toUpperCase();
@@ -12,7 +12,7 @@ export function trackOf(participant, source) {
   return publication && !publication.isMuted && publication.track ? publication.track : null;
 }
 
-export function VideoSurface({ track, className = "", mirror = false, fit = "cover" }) {
+export function VideoSurface({ track, className = "", mirror = false, zoom = false, fit = "cover" }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -20,7 +20,19 @@ export function VideoSurface({ track, className = "", mirror = false, fit = "cov
     track.attach(el);
     return () => { track.detach(el); };
   }, [track]);
-  return <video ref={ref} autoPlay playsInline muted className={`absolute inset-0 h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"} ${mirror ? "-scale-x-100" : ""} ${className}`} />;
+  const transforms = [];
+  if (mirror) transforms.push("scaleX(-1)");
+  if (zoom) transforms.push("scale(1.06)");
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      style={transforms.length ? { transform: transforms.join(" ") } : undefined}
+      className={`absolute inset-0 h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"} ${className}`}
+    />
+  );
 }
 
 function AudioEl({ track, muted = false }) {
@@ -68,10 +80,22 @@ export function AudioSink({ participants, muted = false }) {
 }
 
 export function ParticipantTile({ participant, onClick, onCloseCamera, active, compact = false, zoom = false, fill = false }) {
+  const [mirrorLocal, setMirrorLocal] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try { return localStorage.getItem("ul_cam_mirror") === "1"; } catch { return false; }
+  });
   const camera = trackOf(participant, "camera");
   const micOn = Boolean(trackOf(participant, "microphone"));
   const hand = participant.attributes?.hand === "1";
   const staff = participant.identity.startsWith("staff:");
+  const toggleMirror = (e) => {
+    e.stopPropagation();
+    setMirrorLocal((cur) => {
+      const next = !cur;
+      try { localStorage.setItem("ul_cam_mirror", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  };
   return (
     <div
       role={onClick ? "button" : undefined}
@@ -80,11 +104,23 @@ export function ParticipantTile({ participant, onClick, onCloseCamera, active, c
       className={`group relative isolate w-full overflow-hidden rounded-2xl border bg-[var(--s1)] text-right transition ${fill ? "h-full min-h-[160px]" : "aspect-video"} ${participant.isSpeaking ? "border-cyan-300/80 ring-2 ring-cyan-300/40" : "border-[var(--line)] hover:border-white/30"} ${active ? "ring-2 ring-[var(--accent-ink)]" : ""}`}
     >
       {camera ? (
-        <VideoSurface track={camera} mirror={false} className={zoom ? "scale-[1.06]" : ""} />
+        <VideoSurface track={camera} mirror={participant.isLocal ? mirrorLocal : false} zoom={zoom} />
       ) : (
         <div className="grid h-full w-full place-items-center bg-[var(--s1)]">
           <span className={`grid place-items-center rounded-full bg-[var(--s2)] font-semibold text-[var(--ink)] ring-1 ring-white/15 ${compact ? "size-10 text-base" : "size-16 text-2xl"}`}>{initials(participant.name)}</span>
         </div>
+      )}
+      {participant.isLocal && camera && (
+        <button
+          type="button"
+          onClick={toggleMirror}
+          title={mirrorLocal ? "غیرفعال کردن حالت آینه‌ای دوربین" : "قرینه / آینه‌ای کردن دوربین"}
+          aria-label="قرینه کردن دوربین"
+          className="absolute left-2 top-2 z-20 flex items-center gap-1 rounded-lg border border-white/20 bg-slate-950/75 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-lg backdrop-blur-md transition hover:bg-slate-900 group-hover:opacity-100 max-md:opacity-100"
+        >
+          <FlipHorizontal2 className="size-3.5" />
+          {!compact && <span>{mirrorLocal ? "عادی" : "قرینه"}</span>}
+        </button>
       )}
       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/70 to-transparent taste-skill-ignore px-3 pb-2 pt-6">
         <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-white">
