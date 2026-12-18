@@ -13,8 +13,8 @@
 #   --local-src DIR         install from a local source folder (offline / no GitHub access)
 #   --fresh                 wipe the existing install (a backup is taken first) and start clean
 #   --no-ufw                skip UFW firewall configuration (for cloud firewalls)
-#   --skip-ingress          do not start LiveKit OBS Ingress container (Desktop mode only)
-#   --skip-egress           do not start LiveKit Egress recording container (saves RAM on 1-vCPU VPS)
+#   --with-ingress          also install LiveKit OBS Ingress (Studio mode; off by default to save RAM/disk)
+#   --with-egress           also install LiveKit Egress recording (off by default; needs >=2 vCPU)
 #   --yes                   never ask; use defaults / generate passwords
 # Re-running on a server that already has Ultra Live KEEPS all data and just updates it.
 set -Eeuo pipefail
@@ -24,7 +24,7 @@ BRANCH="ultralive"
 APP_DIR="/opt/unlimited-stream"
 LIVEKIT_DIR="/opt/livekit"
 NODE_MAJOR=22
-DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_INGRESS="false"; SKIP_EGRESS="false"; LOCAL_SRC=""
+DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_INGRESS="true"; SKIP_EGRESS="true"; LOCAL_SRC=""
 
 c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_cyan=$'\e[36m'; c_blue=$'\e[34m'; c_mag=$'\e[35m'; c_b=$'\e[1m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 INSTALL_STARTED_AT="$(date +%s)"
@@ -63,6 +63,8 @@ while [[ $# -gt 0 ]]; do
     --no-ufw) NO_UFW="true"; shift ;;
     --skip-ingress) SKIP_INGRESS="true"; shift ;;
     --skip-egress) SKIP_EGRESS="true"; shift ;;
+    --with-ingress) SKIP_INGRESS="false"; shift ;;
+    --with-egress) SKIP_EGRESS="false"; shift ;;
     *) die "Unknown option: $1" ;;
   esac
 done
@@ -99,7 +101,59 @@ ensure_swap() {
     grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   fi
 }
-apt_retry() { for i in 1 2 3; do DEBIAN_FRONTEND=noninteractive apt-get "$@" && return 0; sleep 4; done; return 1; }
+apt_retry() {
+  for i in 1 2 3; do
+    if DEBIAN_FRONTEND=noninteractive apt-get "$@"; then return 0; fi
+    warn "apt-get retry $i/3 ..."
+    sleep 4
+  done
+  return 1
+}
+
+configure_docker_mirrors() {
+  if [[ -f /etc/docker/daemon.json ]] && grep -q 'registry-mirrors' /etc/docker/daemon.json 2>/dev/null; then
+    return 0
+  fi
+  warn "Docker Hub blocked or timed out — configuring registry mirrors automatically..."
+  mkdir -p /etc/docker
+  cat > /etc/docker/daemon.json <<'MEOF'
+{
+  "registry-mirrors": [
+    "https://docker.arvancloud.ir",
+    "https://focker.ir"
+  ]
+}
+MEOF
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl restart docker >/dev/null 2>&1 || true
+  sleep 2
+}
+
+docker_pull_retry() {
+  local img="$1"
+  if docker image inspect "$img" >/dev/null 2>&1; then
+    echo "${c_ok}✔ Image already cached: ${img}${c_off}"
+    return 0
+  fi
+  for attempt in 1 2 3 4 5; do
+    echo "${c_dim}Pulling ${img} (attempt ${attempt}/5)...${c_off}"
+    if (trap - ERR; docker pull "$img"); then return 0; fi
+    if [[ $attempt -eq 1 ]]; then configure_docker_mirrors; fi
+    warn "Pull of ${img} failed (attempt ${attempt}/5); retrying in 4s..."
+    sleep 4
+  done
+  die "Failed to pull Docker image ${img} after 5 attempts."
+}
+
+npm_ci_retry() {
+  local dir="$1"; shift
+  for attempt in 1 2 3; do
+    if (trap - ERR; cd "$dir" && npm ci "$@" --no-audit --no-fund); then return 0; fi
+    warn "npm ci in ${dir} failed (attempt ${attempt}/3); retrying in 5s..."
+    sleep 5
+  done
+  die "npm ci failed in ${dir} after 3 attempts."
+}
 
 # ---------------------------------------------------------------------------
 clear 2>/dev/null || true
@@ -170,13 +224,21 @@ echo "  ${c_dim}Server IP:${c_off}   ${c_b}${PUBLIC_IP}${c_off}"
 echo "  ${c_dim}Host:${c_off}        ${c_b}https://${HOST}${c_off}"
 echo "  ${c_dim}Mode:${c_off}        ${c_ok}${MODE}${c_off}  ${c_dim}(branch: ${BRANCH})${c_off}"
 echo "  ${c_dim}Firewall:${c_off}    $( [[ "$NO_UFW" == "true" ]] && echo "${c_warn}skipped (--no-ufw)${c_off}" || echo "${c_ok}auto UFW${c_off}" )"
-echo "  ${c_dim}Recording:${c_off}   $( [[ "$SKIP_EGRESS" == "true" ]] && echo "${c_warn}disabled (--skip-egress)${c_off}" || echo "${c_ok}LiveKit Egress enabled${c_off}" )"
-echo "  ${c_dim}──────────────────────────────────────────────${c_off}"
+  echo "  ${c_dim}Studio/OBS:${c_off}  $( [[ "$SKIP_INGRESS" == "true" ]] && echo "${c_warn}disabled (Desktop-only lightweight mode)${c_off}" || echo "${c_ok}LiveKit Ingress enabled${c_off}" )"
+  echo "  ${c_dim}Recording:${c_off}   $( [[ "$SKIP_EGRESS" == "true" ]] && echo "${c_warn}disabled (lightweight mode)${c_off}" || echo "${c_ok}LiveKit Egress enabled${c_off}" )"
+  echo "  ${c_dim}──────────────────────────────────────────────${c_off}"
 
 ensure_swap
 step_bar 1 9 "Base packages (curl, git, nginx, ffmpeg, ufw)"
-apt_retry update -qq
-apt_retry install -y -qq curl git ca-certificates gnupg ufw openssl nginx ffmpeg snapd tar >/dev/null
+# If Docker is already installed, remove any sanctioned docker.list repo before apt-get update
+if command -v docker >/dev/null 2>&1 && [[ -f /etc/apt/sources.list.d/docker.list ]]; then
+  rm -f /etc/apt/sources.list.d/docker.list
+fi
+apt_retry update -qq || warn "apt-get update had warnings; continuing with available package lists."
+apt_retry install -y -qq curl git ca-certificates gnupg ufw openssl nginx tar >/dev/null
+if [[ "$SKIP_INGRESS" != "true" ]]; then
+  apt_retry install -y -qq ffmpeg >/dev/null || warn "ffmpeg install skipped."
+fi
 
 step_bar 2 9 "Docker Engine & Compose"
 if ! command -v docker >/dev/null 2>&1; then curl -fsSL https://get.docker.com | sh; fi
@@ -232,8 +294,8 @@ else
   MONGO_USER="ul_$(openssl rand -hex 4)"; MONGO_PASS="$(openssl rand -hex 16)"; MONGO_DB="ultralive"
   MONGO_VOLUME="ultralive-mongo-$(date +%s)"
   docker volume create "$MONGO_VOLUME" >/dev/null
-  echo "${c_dim}Pulling mongo:7 image (progress shown below)...${c_off}"
-  docker pull mongo:7
+  echo "${c_dim}Ensuring mongo:7 image is available...${c_off}"
+  docker_pull_retry "mongo:7"
   docker run -d --name ultralive-mongo --restart unless-stopped -p 127.0.0.1:27017:27017 \
     -e MONGO_INITDB_ROOT_USERNAME="$MONGO_USER" -e MONGO_INITDB_ROOT_PASSWORD="$MONGO_PASS" \
     -v "${MONGO_VOLUME}:/data/db" mongo:7 --bind_ip_all >/dev/null
@@ -337,6 +399,10 @@ cat >> "$LIVEKIT_DIR/docker-compose.yml" <<EOF
     depends_on: [redis, livekit]
 EOF
 fi
+docker_pull_retry "redis:7"
+docker_pull_retry "livekit/livekit-server:latest"
+if [[ "$SKIP_INGRESS" != "true" ]]; then docker_pull_retry "livekit/ingress:latest"; fi
+if [[ "$SKIP_EGRESS" != "true" ]]; then docker_pull_retry "livekit/egress:latest"; fi
 # LiveKit only reads its config at start: a changed key/config MUST recreate the containers,
 # otherwise the old server keeps running with old keys ("invalid API key").
 CONFIG_HASH_AFTER="$(cat "$LIVEKIT_DIR"/*.yaml "$LIVEKIT_DIR"/docker-compose.yml | md5sum | cut -d" " -f1)"
@@ -365,10 +431,11 @@ WP_JOIN_SECRET=${WP_SECRET}
 SERVER_IP=${PUBLIC_IP}
 CORS_ORIGIN=${SCHEME}://${HOST}
 PUBLIC_BASE_URL=${SCHEME}://${HOST}
-FFMPEG_PATH=$(command -v ffmpeg)
+FFMPEG_PATH=$(command -v ffmpeg || echo /usr/bin/ffmpeg)
 COOKIE_SECURE=true
 ALLOW_PUBLIC_REGISTER=false
 ALLOW_PANEL_UPDATE=true
+ENABLE_STUDIO_MODE=$( [[ "$SKIP_INGRESS" == "true" ]] && echo "false" || echo "true" )
 LIVEKIT_ENABLED=true
 LIVEKIT_URL=http://127.0.0.1:7880
 LIVEKIT_WS_URL=wss://${HOST}/livekit
@@ -390,13 +457,15 @@ NEXT_PUBLIC_API_URL=${SCHEME}://${HOST}
 NEXT_PUBLIC_MEDIA_URL=${SCHEME}://${HOST}
 NEXT_PUBLIC_RTMP_URL=rtmp://${PUBLIC_IP}:1935/live
 EOF
-(cd "$BACKEND_DIR" && npm ci --omit=dev --no-audit --no-fund)
-(cd "$FRONT_DIR" && npm ci --no-audit --no-fund)
+npm_ci_retry "$BACKEND_DIR" --omit=dev
+npm_ci_retry "$FRONT_DIR"
+MEM_MB_NOW="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
+BUILD_HEAP_MB="$( (( MEM_MB_NOW <= 2200 )) && echo 1536 || echo 2048 )"
 if [[ "$MODE" == "keep" ]]; then
   # build beside the running site, then swap, so the live UI is never half-built
-  (cd "$FRONT_DIR" && rm -rf .next-build && NODE_OPTIONS="--max-old-space-size=2048" NEXT_DIST_DIR=.next-build npm run build && test -f .next-build/BUILD_ID && rm -rf .next && mv .next-build .next)
+  (cd "$FRONT_DIR" && rm -rf .next-build && NODE_OPTIONS="--max-old-space-size=${BUILD_HEAP_MB}" NEXT_DIST_DIR=.next-build npm run build && test -f .next-build/BUILD_ID && rm -rf .next && mv .next-build .next)
 else
-  (cd "$FRONT_DIR" && NODE_OPTIONS="--max-old-space-size=2048" npm run build)
+  (cd "$FRONT_DIR" && NODE_OPTIONS="--max-old-space-size=${BUILD_HEAP_MB}" npm run build)
   (cd "$BACKEND_DIR" && SEED_OWNER_USERNAME="$OWNER_USER" SEED_OWNER_PASSWORD="$OWNER_PASS" node scripts/seed-owner.js)
 fi
 chmod +x "$APP_DIR/update.sh"

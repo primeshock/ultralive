@@ -6,7 +6,7 @@ const { createMediaServer } = require('./services/mediaServer');
 const { startLiveStateSync } = require('./services/livekit');
 const { startTelemetryCollector } = require('./services/telemetry');
 const { backfillOrganizationIds, migrateLegacyOwnerRoles, migrateStudentIndexes } = require('./migrations/phase2');
-const { port } = require('./config/env');
+const { port, studioModeFeatureEnabled } = require('./config/env');
 
 async function main() {
   await connectDb();
@@ -18,8 +18,12 @@ async function main() {
   const httpServer = http.createServer(app);
   initChat(httpServer);
 
-  const mediaServer = createMediaServer();
-  mediaServer.run();
+  if (studioModeFeatureEnabled) {
+    const mediaServer = createMediaServer();
+    mediaServer.run();
+  } else {
+    console.log('[media] Studio/OBS mode disabled (ENABLE_STUDIO_MODE!=true) — skipping legacy RTMP/HLS server to save RAM');
+  }
   startLiveStateSync();
 
   httpServer.listen(port, () => {

@@ -107,6 +107,7 @@ async function assertOrganizationActive(organizationId) {
 }
 
 function isStudioAllowed(target, plan) {
+  if (process.env.ENABLE_STUDIO_MODE !== 'true') return false;
   if (!plan?.allowStudioMode) return false;
   if (!target) return false;
   return Boolean(target.studioEnabled);

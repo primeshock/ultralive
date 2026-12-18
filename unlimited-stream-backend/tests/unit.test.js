@@ -47,9 +47,15 @@ test('orgPlan: detects expired and disabled organizations', () => {
 });
 
 test('orgPlan: enforces studio mode gating at both org plan and class levels', () => {
+  const prev = process.env.ENABLE_STUDIO_MODE;
+  process.env.ENABLE_STUDIO_MODE = 'false';
+  assert.equal(isStudioAllowed({ studioEnabled: true }, { allowStudioMode: true }), false);
+  process.env.ENABLE_STUDIO_MODE = 'true';
   assert.equal(isStudioAllowed({ studioEnabled: true }, { allowStudioMode: false }), false);
   assert.equal(isStudioAllowed({ studioEnabled: false }, { allowStudioMode: true }), false);
   assert.equal(isStudioAllowed({ studioEnabled: true }, { allowStudioMode: true }), true);
+  if (prev === undefined) delete process.env.ENABLE_STUDIO_MODE;
+  else process.env.ENABLE_STUDIO_MODE = prev;
 });
 
 test('clientIp: extracts and normalizes proxy IPs cleanly', () => {

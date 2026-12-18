@@ -40,10 +40,13 @@ module.exports = {
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   allowPublicRegister: process.env.ALLOW_PUBLIC_REGISTER === 'true',
 
-  // --- LiveKit (Phase 6, runs ALONGSIDE HLS/RTMP — never replaces it) ---
+  // --- LiveKit (Desktop interactive classrooms) ---
   livekitEnabled: process.env.LIVEKIT_ENABLED === 'true',
-  livekitUrl: process.env.LIVEKIT_URL || '', // https://host:7880 — used server-side for Ingress/webhook API calls
-  livekitWsUrl: process.env.LIVEKIT_WS_URL || '', // ws(s)://host:7880 — sent to the browser to connect
+  livekitUrl: process.env.LIVEKIT_URL || '', // http://127.0.0.1:7880 — used server-side for Room/webhook API calls
+  livekitWsUrl: process.env.LIVEKIT_WS_URL || '', // wss://host/livekit — sent to the browser to connect
   livekitApiKey: process.env.LIVEKIT_API_KEY || '',
   livekitApiSecret: process.env.LIVEKIT_API_SECRET || '',
+
+  // --- Studio / OBS Mode (temporarily disabled by default; set ENABLE_STUDIO_MODE=true to re-enable) ---
+  studioModeFeatureEnabled: process.env.ENABLE_STUDIO_MODE === 'true',
 };
