@@ -13,6 +13,7 @@
 #   --local-src DIR         install from a local source folder (offline / no GitHub access)
 #   --fresh                 wipe the existing install (a backup is taken first) and start clean
 #   --no-ufw                skip UFW firewall configuration (for cloud firewalls)
+#   --skip-ingress          do not start LiveKit OBS Ingress container (Desktop mode only)
 #   --skip-egress           do not start LiveKit Egress recording container (saves RAM on 1-vCPU VPS)
 #   --yes                   never ask; use defaults / generate passwords
 # Re-running on a server that already has Ultra Live KEEPS all data and just updates it.
@@ -23,7 +24,7 @@ BRANCH="ultralive"
 APP_DIR="/opt/unlimited-stream"
 LIVEKIT_DIR="/opt/livekit"
 NODE_MAJOR=22
-DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_EGRESS="false"; LOCAL_SRC=""
+DOMAIN=""; EMAIL=""; OWNER_USER=""; OWNER_PASS=""; ASSUME_YES="false"; FORCE_FRESH="false"; NO_UFW="false"; SKIP_INGRESS="false"; SKIP_EGRESS="false"; LOCAL_SRC=""
 
 c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_cyan=$'\e[36m'; c_blue=$'\e[34m'; c_mag=$'\e[35m'; c_b=$'\e[1m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
 INSTALL_STARTED_AT="$(date +%s)"
@@ -60,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     --yes|-y) ASSUME_YES="true"; shift ;;
     --fresh) FORCE_FRESH="true"; shift ;;
     --no-ufw) NO_UFW="true"; shift ;;
+    --skip-ingress) SKIP_INGRESS="true"; shift ;;
     --skip-egress) SKIP_EGRESS="true"; shift ;;
     *) die "Unknown option: $1" ;;
   esac
@@ -308,6 +310,9 @@ services:
     volumes: ["${LIVEKIT_DIR}/livekit.yaml:/livekit.yaml:ro"]
     command: --config /livekit.yaml --node-ip=${PUBLIC_IP}
     depends_on: [redis]
+EOF
+if [[ "$SKIP_INGRESS" != "true" ]]; then
+cat >> "$LIVEKIT_DIR/docker-compose.yml" <<EOF
   ingress:
     image: livekit/ingress:latest
     restart: unless-stopped
@@ -316,6 +321,7 @@ services:
     command: --config /ingress.yaml
     depends_on: [redis, livekit]
 EOF
+fi
 if [[ "$SKIP_EGRESS" != "true" ]]; then
 cat >> "$LIVEKIT_DIR/docker-compose.yml" <<EOF
   egress:
