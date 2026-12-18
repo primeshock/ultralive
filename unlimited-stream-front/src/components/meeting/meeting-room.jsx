@@ -235,7 +235,13 @@ function MeetingView({ channel, guest, access, title, organization, organization
       }
     }
     else if (message.type === "media-sync") {
-      setMediaSync({ fileId: message.fileId, playing: Boolean(message.playing), currentTime: Number(message.currentTime) || 0, receivedAt: Date.now() });
+      setMediaSync({
+        fileId: message.fileId,
+        playing: Boolean(message.playing),
+        currentTime: Number(message.currentTime) || 0,
+        kind: message.kind || "control",
+        receivedAt: Date.now(),
+      });
     }
     else if (message.type === "settings") setSettings((cur) => ({ ...cur, ...message.settings }));
     else if (message.type === "mode") onModeChange?.(message.mode);
@@ -355,8 +361,8 @@ function MeetingView({ channel, guest, access, title, organization, organization
           canControl={canControl}
           mediaSync={mediaSync}
           speakerMuted={speakerMuted}
-          onMediaControl={({ fileId, playing, currentTime, persist }) => {
-            publish({ type: "media-sync", fileId, playing, currentTime });
+          onMediaControl={({ fileId, playing, currentTime, persist, kind = "control" }) => {
+            publish({ type: "media-sync", fileId, playing, currentTime, kind }, { reliable: kind !== "heartbeat" });
             if (persist) {
               api.meetingStage(channel, { media: { fileId, playing, currentTime } }).catch(() => {});
             }

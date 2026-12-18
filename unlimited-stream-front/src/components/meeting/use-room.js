@@ -27,9 +27,9 @@ export function buildRoomOptions(lk, livekitSettings) {
       videoEncoding: lk.VideoPresets.h720.encoding,
       screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 15 },
       screenShareSimulcastLayers: [],
-      dtx: true,
+      dtx: false,
       red: true,
-      audioPreset: lk.AudioPresets.speech,
+      audioPreset: lk.AudioPresets.music,
     },
   };
 }

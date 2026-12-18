@@ -261,10 +261,14 @@ router.post('/:channel/stage', loadTarget, requireManager, requireClass, async (
   if (typeof body.boardOpen === 'boolean') stage.boardOpen = body.boardOpen;
   if (Number.isInteger(body.page) && body.page >= 1 && body.page <= 5000) stage.page = body.page;
   if (Number.isInteger(body.boardPage) && body.boardPage >= 1 && body.boardPage <= 200) stage.boardPage = body.boardPage;
+  const mediaOnlyUpdate = Boolean(body.media && !('fileId' in body) && typeof body.boardOpen !== 'boolean' && !Number.isInteger(body.page) && !Number.isInteger(body.boardPage));
   req.target.settings = { ...(req.target.settings || {}), stage };
   req.target.markModified('settings');
   await req.target.save();
-  await broadcast(req.channel, { type: 'stage', stage });
+  // Live clients already receive instant `media-sync` over LiveKit DataChannel; avoid duplicate `stage` re-renders on play/pause/seek.
+  if (!mediaOnlyUpdate) {
+    await broadcast(req.channel, { type: 'stage', stage });
+  }
   res.json({ stage });
 });
 
@@ -381,6 +385,7 @@ router.get('/:channel/files/:fileId', loadTarget, requireViewer, async (req, res
     'Content-Type': inline ? file.mime : 'application/octet-stream',
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     'Accept-Ranges': 'bytes',
+    'X-Accel-Buffering': 'no',
     'Cross-Origin-Resource-Policy': 'cross-origin',
     'Content-Security-Policy': `default-src 'none'; media-src 'self'; img-src 'self'; frame-ancestors 'self' ${corsOrigin}`,
     'Cache-Control': 'private, max-age=86400, immutable',
